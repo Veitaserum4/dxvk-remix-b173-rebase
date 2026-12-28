@@ -281,7 +281,21 @@ namespace dxvk {
       Rc<DxvkBuffer> readback;
       uint32_t frame = 0;
       bool pending = false;
+      // RtxFlowEffects::m_renderToSimulation when it was sent.
+      Vector3d renderToSimulation { 0.0, 0.0, 0.0 };
     };
+
+    // Moves a frame's sources and explosions, which are what a simulation reads of it.
+    void moveFrame(FlowFrame& frame, const Vector3& by) {
+      for (int k = 0; k < 3; ++k) {
+        for (flow::Explosion& e : frame.explosions) {
+          e.position[k] += by[k];
+        }
+        for (VolumeSource& s : frame.sources) {
+          s.position[k] += by[k];
+        }
+      }
+    }
 
     // Records and submits Flow's steps beside the frame. They are on Flow's own Vulkan device, and only the next ones wait
     // for them.
@@ -409,7 +423,7 @@ namespace dxvk {
     void steamOffWater(FlowFrame& frame);
 #if REMIX_HAS_FLOW
     void gatherPushes(const FlowFrame& frame, SceneManager& sceneManager, const float (&eye)[3], uint32_t frameId,
-                      std::array<std::vector<FlowPush>, SimulationCount>& out);
+                      const Vector3& renderToSimulation, std::array<std::vector<FlowPush>, SimulationCount>& out);
 #endif
   };
 
@@ -428,6 +442,39 @@ namespace dxvk {
     m_shadowMap.reset();
   }
 
+  void RtxFlowEffects::shiftOrigin(const Vector3d& delta) {
+    m_renderToSimulation -= delta;
+    const float by[3] = { static_cast<float>(delta.x), static_cast<float>(delta.y), static_cast<float>(delta.z) };
+    m_registry.shift(by);
+    if (m_state == nullptr) {
+      return;
+    }
+    State& state = *m_state;
+    const Vector3 sceneUp = SceneManager::getSceneUp();
+    const uint32_t upAxis = std::fabs(sceneUp.x) > 0.5f ? 0 : std::fabs(sceneUp.y) > 0.5f ? 1 : 2;
+    for (SiteSet& set : state.sites) {
+      for (Site& site : set.sites) {
+        for (int k = 0; k < 3; ++k) {
+          site.position[k] += by[k];
+        }
+        site.waterHeight += by[upAxis];
+      }
+    }
+    for (int k = 0; k < 3; ++k) {
+      for (ProbeRequest& request : state.probeQueue) {
+        request.site.position[k] += by[k];
+      }
+      for (State::Shot& shot : state.shots) {
+        shot.source.position[k] += by[k];
+      }
+      for (State::Plume& plume : state.plumes) {
+        plume.position[k] += by[k];
+      }
+    }
+    // Things that moved with the origin did not stir the air.
+    state.movers = {};
+  }
+
   void RtxFlowEffects::setQualityLevel(FlowQuality level) {
     quality.setDeferred(level);
   }
@@ -436,7 +483,7 @@ namespace dxvk {
   // What moves the smoke and the fire this frame: what the host says does, new explosions near what was there before, and what
   // moves in the scene.
   void RtxFlowEffects::State::gatherPushes(const FlowFrame& frame, SceneManager& sceneManager, const float (&eye)[3], uint32_t frameId,
-                                           std::array<std::vector<FlowPush>, SimulationCount>& out) {
+                                           const Vector3& renderToSimulation, std::array<std::vector<FlowPush>, SimulationCount>& out) {
     constexpr size_t kMostPushes = 64;  // Balls of each simulation.
     constexpr size_t kMostShots = 640;
     const float units = 1.0f / frame.metersPerUnit;
@@ -450,8 +497,8 @@ namespace dxvk {
         for (const auto& box : volume->boxes) {
           FlowBounds bounds;
           for (int k = 0; k < 3; ++k) {
-            bounds.min[k] = box.min[k] - 0.3f * units;
-            bounds.max[k] = box.max[k] + 0.3f * units;
+            bounds.min[k] = box.min[k] - renderToSimulation[k] - 0.3f * units;
+            bounds.max[k] = box.max[k] - renderToSimulation[k] + 0.3f * units;
           }
           regions[kind].push_back(bounds);
           any = true;
@@ -817,6 +864,13 @@ namespace dxvk {
       m_registry.create(info, nullptr);
     }
 
+    // With nothing left in the simulations, their space starts anew at the render origin, which keeps its numbers small.
+    if (std::all_of(state.volumes.begin(), state.volumes.end(), [](const auto& v) { return v == nullptr; }) &&
+        std::all_of(std::begin(state.sites), std::end(state.sites), [](const SiteSet& s) { return s.sites.empty(); }) && state.blocks == 0) {
+      m_renderToSimulation = Vector3d(0.0);
+    }
+    const Vector3 renderToSimulation(m_renderToSimulation);
+
     readProbes(ctx, upAxis);
     sceneManager.offerReplacementEmitters(m_registry);
 
@@ -970,7 +1024,7 @@ namespace dxvk {
 
     std::array<std::vector<FlowPush>, SimulationCount> pushes;
     if (push() > 0.0f && shown > 0) {
-      state.gatherPushes(frame, sceneManager, eye, frameId, pushes);
+      state.gatherPushes(frame, sceneManager, eye, frameId, renderToSimulation, pushes);
     }
 
     FlowRegistry::SimulationReport report;
@@ -1051,6 +1105,13 @@ namespace dxvk {
 
       FlowScene scene = state.sites[i].scene();
       scene.pushes = std::move(pushes[i]);
+      for (FlowPush& one : scene.pushes) {
+        for (int k = 0; k < 3; ++k) {
+          one.position[k] += renderToSimulation[k];
+        }
+      }
+      FlowFrame placed = of;
+      moveFrame(placed, renderToSimulation);
       FlowTargetSource source;
       if (sharedMemory() && !of.empty()) {
         if (state.targets[i] == nullptr) {
@@ -1063,7 +1124,7 @@ namespace dxvk {
         state.targets[i]->trim();
       }
       // The steps read the collision triangles, which change only while no step runs.
-      steps.push_back([simulation, of, flowSettings, scene = std::move(scene), source = std::move(source)] {
+      steps.push_back([simulation, of = std::move(placed), flowSettings, scene = std::move(scene), source = std::move(source)] {
         simulation->step(of, flowSettings, scene, source);
       });
     }
@@ -1103,6 +1164,7 @@ namespace dxvk {
   // A sphere light at each box's fire or, before the first volume of an explosion has come back, at the explosion.
   void RtxFlowEffects::updateLights(RtxContext& ctx, const FlowFrame& frame, float metersPerUnit) {
     State& state = *m_state;
+    const Vector3 renderToSimulation(m_renderToSimulation);
     struct Glow {
       Vector3 centre;
       float radius;
@@ -1127,7 +1189,7 @@ namespace dxvk {
           }
           // Within the fire's spread, because its light leaves from where most of it burns.
           const float radius = std::max(g.radius * 0.6f, smallest);
-          Glow glow { Vector3(g.centre[0], g.centre[1], g.centre[2]), radius, Vector3(0.0f) };
+          Glow glow { Vector3(g.centre[0], g.centre[1], g.centre[2]) - renderToSimulation, radius, Vector3(0.0f) };
           for (int c = 0; c < 3; ++c) {
             glow.radiance[c] = sphereRadiance(g.power[c], radius * metersPerUnit) * lightScale();
           }
@@ -1144,7 +1206,8 @@ namespace dxvk {
           for (const FlowVolumeBox& box : volume->boxes) {
             bool inside = true;
             for (int k = 0; k < 3; ++k) {
-              inside &= e.position[k] >= box.min[k] && e.position[k] <= box.max[k];
+              const float at = e.position[k] + renderToSimulation[k];
+              inside &= at >= box.min[k] && at <= box.max[k];
             }
             covered |= inside;
           }
@@ -1238,6 +1301,7 @@ namespace dxvk {
     args.maxTemperature = emission.temperatureMax;
     args.metersPerUnit = metersPerUnit;
 
+    const Vector3 renderToSimulation(m_renderToSimulation);
     std::vector<uint32_t> maps;
     Vector3 low(1e30f);
     Vector3 high(-1e30f);
@@ -1256,8 +1320,10 @@ namespace dxvk {
         const FlowVolumeBox& box = volume->boxes[b];
         const FlowVolume::Glow& glow = volume->glows[b];
         FlowBoxArgs& out = args.boxes[args.boxCount++];
-        out.minimum = vec3(box.min[0], box.min[1], box.min[2]);
-        out.maximum = vec3(box.max[0], box.max[1], box.max[2]);
+        const Vector3 minimum = Vector3(box.min[0], box.min[1], box.min[2]) - renderToSimulation;
+        const Vector3 maximum = Vector3(box.max[0], box.max[1], box.max[2]) - renderToSimulation;
+        out.minimum = minimum;
+        out.maximum = maximum;
         out.simulation = i;
         out.mapOffset = first + box.offset;
         out.size.x = box.dims[0];
@@ -1267,10 +1333,10 @@ namespace dxvk {
         out.meanSmoke = box.meanSmoke;
         // The steam has its own glow of zero.
         out.firePower = vec3(glow.power[0] * radianceScale, glow.power[1] * radianceScale, glow.power[2] * radianceScale);
-        out.fireCentre = vec3(glow.centre[0], glow.centre[1], glow.centre[2]);
+        out.fireCentre = Vector3(glow.centre[0], glow.centre[1], glow.centre[2]) - renderToSimulation;
         out.fireSpread = glow.radius;
         for (int corner = 0; corner < 8; ++corner) {
-          const Vector3 at(corner & 1 ? box.max[0] : box.min[0], corner & 2 ? box.max[1] : box.min[1], corner & 4 ? box.max[2] : box.min[2]);
+          const Vector3 at(corner & 1 ? maximum.x : minimum.x, corner & 2 ? maximum.y : minimum.y, corner & 4 ? maximum.z : minimum.z);
           const Vector3 seen(dot(at, right), dot(at, up), dot(at, toSun));
           for (int k = 0; k < 3; ++k) {
             low[k] = std::min(low[k], seen[k]);
@@ -1399,6 +1465,7 @@ namespace dxvk {
       state.probeQueue.erase(state.probeQueue.begin());
       probe->frame = m_device->getCurrentFrameId();
       probe->pending = true;
+      probe->renderToSimulation = m_renderToSimulation;
 
       ScopedGpuProfileZone(&ctx, "Flow Probe");
       const SiteRequest& site = probe->request.site;
@@ -1467,6 +1534,9 @@ namespace dxvk {
         }
       }
 
+      // The hits are around the origin the probe was sent with, the site is around this frame's.
+      const Vector3 toSimulation(probe.renderToSimulation);
+      const Vector3 toRender(probe.renderToSimulation - m_renderToSimulation);
       site->triangles.positions.clear();
       for (const uint32_t* const hit : hits) {
         if (site->triangles.count() >= kSiteTriangles) {
@@ -1477,7 +1547,8 @@ namespace dxvk {
           const Extent& extent = extents[hit[9]];
           bool burns = true;
           for (int k = 0; k < 3; ++k) {
-            burns &= extent.min[k] <= site->position[k] + site->radius && extent.max[k] >= site->position[k] - site->radius &&
+            const float middle = site->position[k] - toRender[k];
+            burns &= extent.min[k] <= middle + site->radius && extent.max[k] >= middle - site->radius &&
                      extent.max[k] - extent.min[k] < site->radius * 2.5f;
           }
           if (burns) {
@@ -1485,16 +1556,18 @@ namespace dxvk {
           }
         }
         for (int v = 0; v < 9; ++v) {
-          site->triangles.positions.push_back(number(hit[v]));
+          site->triangles.positions.push_back(number(hit[v]) + toSimulation[v % 3]);
         }
       }
 
       float down[3] = {};
       const Vector3 sceneUp = SceneManager::getSceneUp();
       down[upAxis] = sceneUp[upAxis] > 0.0f ? -1.0f : 1.0f;
-      site->ground = castRay(site->triangles, site->position, down, 1.5f * site->radius);
+      float from[3];
+      copyTo(Vector3(site->position[0], site->position[1], site->position[2]) + Vector3(m_renderToSimulation), from);
+      site->ground = castRay(site->triangles, from, down, 1.5f * site->radius);
       site->hasWater = words[1] != 0;
-      site->waterHeight = number(words[2]);
+      site->waterHeight = number(words[2]) + toRender[upAxis];
       site->probed = true;
       changed[probe.request.simulation] = true;
     }

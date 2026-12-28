@@ -153,6 +153,9 @@ namespace dxvk::flow {
     void emit(const std::vector<VolumeSource>& sources);
     // An emitter of a mod's, for this frame. publish takes the nearest few.
     void offer(const AuthoredEmitter& emitter);
+    // What is kept from earlier frames moves by delta (world units): the host's
+    // positions of this frame are around the new origin already.
+    void shift(const float (&delta)[3]);
     // Every explosion and statistic gone (Shutdown).
     void reset();
 
@@ -196,6 +199,7 @@ namespace dxvk::flow {
     struct Entry {
       Explosion explosion;
       bool cancelled = false;
+      bool published = false; // in an earlier frame
     };
     mutable std::mutex m_mutex;
     mutable std::atomic<bool> m_asked{false};

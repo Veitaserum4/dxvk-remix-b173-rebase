@@ -1146,6 +1146,7 @@ namespace dxvk {
     m_gameLights->shiftOrigin(delta);
     m_lensManager.shiftOrigin(delta);
     m_rayPortalManager.shiftOrigin(delta);
+    m_device->getCommon()->metaFlowEffects().shiftOrigin(delta);
     for (RetainedExternalDraw& draw : m_retainedExternalDraws) {
       draw.base.onShift(m_retainedScene->origin(), frame);
     }

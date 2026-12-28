@@ -254,6 +254,21 @@ namespace dxvk::flow {
     }
   }
 
+  void FlowRegistry::shift(const float (&delta)[3]) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (int k = 0; k < 3; ++k) {
+      for (Entry& entry : m_entries) {
+        if (entry.published) {
+          entry.explosion.position[k] += delta[k];
+        }
+      }
+      for (SourceGroup& group : m_groups) {
+        group.min[k] += delta[k];
+        group.max[k] += delta[k];
+      }
+    }
+  }
+
   FlowFrame FlowRegistry::publish(const PublishSettings& settings) {
     std::lock_guard lock(m_mutex);
     m_maxExplosions = std::clamp(settings.maxExplosions, 1u, kMaxExplosions);
@@ -268,6 +283,7 @@ namespace dxvk::flow {
     kept.reserve(m_entries.size());
     for (auto& entry : m_entries) {
       auto& e = entry.explosion;
+      entry.published = true;
       // A new explosion starts at age 0 this frame; the others move on.
       if (!e.started) {
         e.age += seconds;

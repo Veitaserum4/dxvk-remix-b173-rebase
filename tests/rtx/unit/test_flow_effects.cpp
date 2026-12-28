@@ -235,6 +235,25 @@ int main() {
     require(frame.explosions.size() == 1 && frame.explosions[0].started && frame.explosions[0].emitting, "A new explosion did not start");
     frame = registry.publish(settings);
     require(!frame.explosions[0].started && frame.explosions[0].emitting, "An explosion did not go on");
+    {
+      // The render origin moves: what was there follows, what this frame brought is around the new origin already.
+      const float was = frame.explosions[0].position[0];
+      remixapi_ExplosionInfoEXT late = {};
+      late.sType = REMIXAPI_STRUCT_TYPE_EXPLOSION_INFO_EXT;
+      late.position = {5, 0, 0};
+      late.radius = late.energy = 1;
+      late.duration = .1f;
+      FlowRegistry other;
+      require(other.create(late, nullptr) == REMIXAPI_ERROR_CODE_SUCCESS, "An explosion was refused");
+      const float delta[3] = {-4096, 0, 0};
+      other.shift(delta);
+      require(other.publish(settings).explosions[0].position[0] == 5, "A new explosion moved with the origin");
+      other.shift(delta);
+      require(other.publish(settings).explosions[0].position[0] == 5 - 4096, "An explosion stayed behind the origin");
+      registry.shift(delta);
+      frame = registry.publish(settings);
+      require(frame.explosions[0].position[0] == was - 4096, "An explosion stayed behind the origin");
+    }
     for (int i = 0; i < 12; ++i) {
       frame = registry.publish(settings);
     }

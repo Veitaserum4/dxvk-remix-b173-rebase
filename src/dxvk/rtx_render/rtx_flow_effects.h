@@ -260,6 +260,9 @@ namespace dxvk {
 
     static void setQualityLevel(FlowQuality level);
 
+    // The render origin moved, so every kept render position moves by delta (SceneManager::applyRenderOriginShift).
+    void shiftOrigin(const Vector3d& delta);
+
     // Returns whether a light is one that the simulated fires cast.
     static bool isFireLight(remixapi_LightHandle handle);
 
@@ -293,6 +296,9 @@ namespace dxvk {
 
     flow::FlowRegistry m_registry;
     std::unique_ptr<State> m_state;
+    // The simulations keep a space of their own, because a grid cannot move with the render origin: render position + this
+    // is a place in it. Their volumes and the collision triangles are in that space.
+    Vector3d m_renderToSimulation { 0.0, 0.0, 0.0 };
     FlowShadowArgs m_shadowArgs = {};
     Resources::Resource m_shadowMap;
     // Whether this frame has something to draw.
