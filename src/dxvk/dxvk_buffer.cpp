@@ -129,6 +129,23 @@ namespace dxvk {
     return m_deviceAddress;
   }
 
+  HANDLE DxvkBuffer::sharedHandle() const {
+    HANDLE handle = INVALID_HANDLE_VALUE;
+#ifdef _WIN32
+    if (m_info.sharing.mode == DxvkSharedHandleMode::Export) {
+      VkMemoryGetWin32HandleInfoKHR handleInfo = { VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR };
+      handleInfo.handleType = m_info.sharing.type;
+      handleInfo.memory = m_buffer.memory.memory();
+      const auto& vkd = m_device->vkd();
+      if (vkd->vkGetMemoryWin32HandleKHR == nullptr ||
+          vkd->vkGetMemoryWin32HandleKHR(vkd->device(), &handleInfo, &handle) != VK_SUCCESS) {
+        return INVALID_HANDLE_VALUE;
+      }
+    }
+#endif
+    return handle;
+  }
+
   DxvkBufferHandle DxvkBuffer::allocBuffer(VkDeviceSize sliceCount, DxvkMemoryStats::Category category, DxvkMemoryDemand demand) const {
     const auto& vkd = m_device->vkd();
 

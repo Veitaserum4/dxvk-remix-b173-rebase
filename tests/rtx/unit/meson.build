@@ -270,6 +270,16 @@ exe = executable('test_numos_game_fog',  files('test_numos_game_fog.cpp'), win_s
 test('test_numos_game_fog', exe, env: test_env)
 tests += exe
 
+if is_variable('flow_lib')
+  exe = executable('test_flow_effects', files('test_flow_effects.cpp', '../../../src/dxvk/rtx_render/rtx_flow_movers.cpp',
+      '../../../src/dxvk/rtx_render/rtx_flow_registry.cpp', '../../../src/dxvk/rtx_render/rtx_flow_scene.cpp',
+      '../../../src/dxvk/rtx_render/rtx_flow_volume.cpp'),
+    include_directories : [ test_include_path, remix_api_include_path ], dependencies : test_unit_deps, win_subsystem : 'console',
+    override_options: ['cpp_std='+dxvk_cpp_std])
+  test('test_flow_effects', exe, env: test_env)
+  tests += exe
+endif
+
 exe = executable('test_game_sky_light',  files('test_game_sky_light.cpp'),
   include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_game_sky_light', exe, env: test_env)

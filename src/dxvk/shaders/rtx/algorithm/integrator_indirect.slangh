@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include "rtx/algorithm/flow_shadow.slangh"
 #include "rtx/algorithm/path_state.slangh"
 #include "rtx/utility/math.slangh"
 #include "rtx/utility/noise.slangh"
@@ -924,6 +925,7 @@ void integratePathVertex(
           const vec3 dirToLight = normalize(lightSample.position - surfaceInteraction.position);
           lightSample.radiance *= skyProviderCloudShadow(surfaceInteraction.position, dirToLight);
         }
+        lightSample.radiance *= flowSunShadow(surfaceInteraction.position, normalize(lightSample.position - surfaceInteraction.position));
       }
 
       vec3 diffuseLight, specularLight;

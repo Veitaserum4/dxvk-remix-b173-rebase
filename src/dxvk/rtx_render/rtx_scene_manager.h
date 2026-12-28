@@ -375,6 +375,10 @@ public:
 
   const std::vector<Rc<DxvkSampler>>& getSamplerTable() const { return m_samplerCache.getObjectTable(); }
   const std::vector<RaytraceBuffer>& getBufferTable() const { return m_bufferCache.getObjectTable(); }
+  // Offers the fire, smoke and steam emitters of the mesh replacements in the scene for this frame, each placed as the mesh
+  // instance it belongs to.
+  void offerReplacementEmitters(flow::FlowRegistry& registry);
+
   const std::vector<RtInstance*>& getInstanceTable() const { return m_instanceManager.getInstanceTable(); }
   // For SccrShellManager: a material of the surface material cache, or null for an index outside it.
   const RtSurfaceMaterial* getSurfaceMaterialOrNull(uint32_t index) const {
@@ -928,11 +932,13 @@ private:
   RayPortalManager m_rayPortalManager;
   LensManager m_lensManager;
 
-  // The lenses carried by a mesh replacement instance, keyed by its anchor instance.
+  // The lenses and the fire and smoke emitters carried by a mesh replacement instance, keyed by its anchor instance.
   struct LensAnchor {
     std::shared_ptr<const ReplacementBucket> bucket;
     // The index of each lens in the bucket, with its transform to the anchor instance's object space.
     std::vector<std::pair<uint32_t, Matrix4d>> lensToAnchor;
+    // The same for each emitter.
+    std::vector<std::pair<uint32_t, Matrix4d>> emitterToAnchor;
   };
   std::mutex m_lensAnchorMutex;
   std::unordered_map<const RtInstance*, LensAnchor> m_lensAnchors;

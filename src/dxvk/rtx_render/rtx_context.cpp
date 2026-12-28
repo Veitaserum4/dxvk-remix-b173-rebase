@@ -798,6 +798,8 @@ namespace dxvk {
         const auto scenePrepStart = std::chrono::steady_clock::now();
         // Before the scene data, because that uploads the lights and simulates the particles.
         dispatchOriginShiftHistory();
+        // Before the scene data too: the lights of the simulated fires.
+        m_common->metaFlowEffects().update(*this);
         getSceneManager().prepareSceneData(this, m_execBarriers);
         frameTimingScenePrepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scenePrepStart).count();
       }
@@ -837,6 +839,8 @@ namespace dxvk {
 
         getCommonObjects()->getTextureManager().prepareSamplerFeedback(this);
 
+        m_common->metaFlowEffects().prepareFrame(*this);
+
         // Generate ray tracing constant buffer
         updateRaytraceArgsConstantBuffer(rtOutput, downscaledExtent, targetImage->info().extent);
         // The frame feature mask, after the TLAS build and the light upload, before every pass that reads it.
@@ -870,6 +874,10 @@ namespace dxvk {
         }
         recordGpuStageTiming("RaytraceArgsAfterAtmosphere");
         preGateFlush(2);
+
+        // The simulated smoke's shadow, before the first pass that samples the sun.
+        m_common->metaFlowEffects().dispatchShadowAndProbes(*this, rtOutput);
+        recordGpuStageTiming("FlowShadow");
 
         // Volumetric Lighting
         dispatchVolumetrics(rtOutput);
@@ -933,6 +941,14 @@ namespace dxvk {
         // Composition
         dispatchComposite(rtOutput);
         recordGpuStageTiming("Composition");
+
+        // Simulated smoke and fire over the composited scene, before upscaling.
+        {
+          NrdArgs primaryDirect, primaryIndirect, secondary;
+          getDenoiseArgs(primaryDirect, primaryIndirect, secondary);
+          m_common->metaFlowEffects().composite(*this, rtOutput, primaryDirect.missLinearViewZ);
+          recordGpuStageTiming("FlowComposite");
+        }
 
         // Post composite Debug View that may overwrite Composite output
         dispatchReplaceCompositeWithDebugView(rtOutput);
@@ -2221,6 +2237,7 @@ namespace dxvk {
     constants.roughnessDemodulationOffset = m_common->metaDemodulate().demodulateRoughnessOffset();
     
     RtxGlobalVolumetrics& globalVolumetrics = getCommonObjects()->metaGlobalVolumetrics();
+    constants.flowShadow = m_common->metaFlowEffects().shadowArgs();
     constants.volumeArgs = globalVolumetrics.getVolumeArgs(cameraManager, getSceneManager().getFogState(), enablePortalVolumes);
     constants.startInMediumMaterialIndex = getSceneManager().getStartInMediumMaterialIndex();
     OpaqueMaterialOptions::fillShaderParams(constants.opaqueMaterialArgs);
@@ -2509,6 +2526,9 @@ namespace dxvk {
     bindResourceBuffer(BINDING_LIGHT_SAMPLING_STATS, DxvkBufferSlice(lightSamplingStatsBuffer, 0, lightSamplingStatsBuffer->info().size));
     bindResourceBuffer(BINDING_LIGHT_BVH_BUFFER, lightBvhBuffer.ptr() ? DxvkBufferSlice(lightBvhBuffer, 0, lightBvhBuffer->info().size) : DxvkBufferSlice());
     bindResourceBuffer(BINDING_BILLBOARDS_BUFFER, DxvkBufferSlice(billboardsBuffer, 0, billboardsBuffer.ptr() ? billboardsBuffer->info().size : 0));
+    bindResourceView(BINDING_FLOW_SUN_SHADOW, getCommonObjects()->metaFlowEffects().shadowView(), nullptr);
+    bindResourceSampler(BINDING_FLOW_SUN_SHADOW,
+      getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE));
     bindResourceView(BINDING_BLUE_NOISE_TEXTURE, getResourceManager().getBlueNoiseTexture(this), nullptr);
     bindResourceBuffer(BINDING_CONSTANTS, DxvkBufferSlice(constantsBuffer, 0, constantsBuffer->info().size));
     bindResourceView(BINDING_DEBUG_VIEW_TEXTURE, debugView.getDebugOutput(), nullptr);

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: `remix/remix_physics_ext.h` with the named exports `remixapi_GetPhysicsCapabilitiesEXT`,
+  `remixapi_CreateExplosionEXT`, `remixapi_DestroyExplosionEXT`, `remixapi_EmitVolumeSourcesEXT` and
+  `remixapi_GetPhysicsStatisticsEXT`: explosions, fire, smoke and steam simulated by NVIDIA Flow. The names and structures
+  are OpenRemix's. They show nothing while `rtx.flow.enable` is off. No interface or version change, and the 32-bit
+  bridge does not forward them. See `docs/RemixApi.md`, "Physics effects".
 - 2026-12-25: the named export `remixapi_GetLoadingModCount` returns how many Remix mods are
   being loaded, or loaded again after a file change. Any thread may call it. No interface or
   version change, and the 32-bit bridge does not forward it.

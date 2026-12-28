@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include "rtx/algorithm/flow_shadow.slangh"
 #include "rtx/algorithm/path_state.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/color.slangh"
@@ -460,6 +461,7 @@ bool sampleDedicatedSunPrimary(
       sunSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToSun, specularShare);
     }
   }
+  sunSample.radiance *= flowSunShadow(primarySurfaceInteraction.position, normalize(sunSample.position - primarySurfaceInteraction.position));
 
   evalDedicatedSunPrimary(
     throughput, pixelCoordinate,
@@ -845,6 +847,10 @@ void integrateDirectPath(
         lightSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToLight, specularShare);
       }
     }
+    if (rtxdiLightSampleValid || risLightSampleValid)
+    {
+      lightSample.radiance *= flowSunShadow(primarySurfaceInteraction.position, normalize(lightSample.position - primarySurfaceInteraction.position));
+    }
 
     // The sun's visible contribution from the dedicated sun sample, added after the local sample.
     vec3 sunDiffuseRadiance = vec3(0.0f);
@@ -1177,6 +1183,10 @@ void integrateDirectShadePath(
         lightSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToLight, specularShare);
       }
     }
+    if (rtxdiLightSampleValid || risLightSampleValid)
+    {
+      lightSample.radiance *= flowSunShadow(primarySurfaceInteraction.position, normalize(lightSample.position - primarySurfaceInteraction.position));
+    }
 
     // No diffusion-profile SSS in these levels, so NEE runs exactly when the sample is valid.
     if (rtxdiLightSampleValid || risLightSampleValid)
@@ -1238,6 +1248,7 @@ void integrateDirectShadePath(
             sunSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToSun, sunSpecularShare);
           }
         }
+        sunSample.radiance *= flowSunShadow(primarySurfaceInteraction.position, normalize(sunSample.position - primarySurfaceInteraction.position));
 
         // evalDedicatedSunPrimary's BSDF terms, with the direction its visibility ray will report.
         const vec3 sunDirection = safeNormalize(sunSample.position - primarySurfaceInteraction.position, vec3(0.0f, 0.0f, 1.0f));

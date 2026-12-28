@@ -38,6 +38,7 @@
 #include "dxvk_scoped_annotation.h"
 #include "rtx_context.h"
 #include "rtx_imgui.h"
+#include "rtx_flow_effects.h"
 #include "rtx_pt_performance.h"
 
 namespace dxvk {
@@ -910,7 +911,11 @@ namespace dxvk {
     // The cache gate and size are latched once per frame, because ImGui can change the options mid-frame and getVolumeArgs and dispatch must agree.
     // They are latched before RtxPass::onFrameBegin, which creates the textures on the first frame, so that the first allocation already has the right size.
     // A change of size drops history, as a restart of the cache does.
-    const FroxelConsumerCacheQuality quality = consumerCacheQuality();
+    FroxelConsumerCacheQuality quality = consumerCacheQuality();
+    if (quality == FroxelConsumerCacheQuality::Off && RtxFlowEffects::enable()) {
+      // The simulated smoke takes the scene's light from the cache.
+      quality = FroxelConsumerCacheQuality::Low;
+    }
     const bool fullCache = enabledThisFrame() || quality == FroxelConsumerCacheQuality::Full;
     const FroxelConsumerCacheQuality reduction = fullCache ? FroxelConsumerCacheQuality::Off : quality;
     const bool cacheActive = fullCache || reduction != FroxelConsumerCacheQuality::Off;

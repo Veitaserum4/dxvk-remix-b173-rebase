@@ -62,3 +62,8 @@
 [submodule "submodules/nrd"]
 	path = submodules/nrd
 	url = https://github.com/NVIDIA-RTX/NRD.git
+[submodule "submodules/janex"]
+	path = submodules/janex
+	url = https://github.com/Veitaserum4/JaneX.git
+	branch = flow-pathtracing
+	shallow = true

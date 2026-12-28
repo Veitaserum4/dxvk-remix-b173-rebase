@@ -1,0 +1,79 @@
+#pragma once
+
+// Reading the boxes of simulated smoke and fire (documentation/FlowEffects.md, "The volume").
+
+#include "rtx/pass/flow/flow_args.h"
+
+layout(binding = FLOW_BINDING_ARGS)
+ConstantBuffer<FlowArgs> flow;
+
+layout(binding = FLOW_BINDING_MAPS)
+StructuredBuffer<uint> FlowMaps;
+
+layout(binding = FLOW_BINDING_BRICKS_EXPLOSIONS)
+StructuredBuffer<uint> FlowBricksExplosions;
+layout(binding = FLOW_BINDING_BRICKS_FIRES)
+StructuredBuffer<uint> FlowBricksFires;
+layout(binding = FLOW_BINDING_BRICKS_VAPOUR)
+StructuredBuffer<uint> FlowBricksVapour;
+
+// A map's word for a brick. Larger words say which brick it is.
+static const uint kFlowBrickFar = 0;   // Empty, and so is everything beside it.
+static const uint kFlowBrickNear = 1;  // Empty, beside one that is not.
+static const uint kFlowBrickFirst = 2;
+
+static const uint kFlowBrickHeaderWords = 16;
+static const uint kFlowBrickWords = 516;
+
+uint flowBrickWord(uint simulation, uint index)
+{
+  switch (simulation)
+  {
+    case 0: return FlowBricksExplosions[index];
+    case 1: return FlowBricksFires[index];
+    default: return FlowBricksVapour[index];
+  }
+}
+
+uint flowMapWord(uint box, ivec3 brick)
+{
+  const uvec3 size = flow.boxes[box].size;
+  return FlowMaps[flow.boxes[box].mapOffset + (uint(brick.z) * size.y + uint(brick.y)) * size.x + uint(brick.x)];
+}
+
+uint flowBrickStart(uint mapWord)
+{
+  return kFlowBrickHeaderWords + (mapWord - kFlowBrickFirst) * kFlowBrickWords;
+}
+
+uint flowCellIndex(ivec3 cell)
+{
+  const uvec3 local = uvec3(cell & 7);
+  return (local.z << 6) | (local.y << 3) | local.x;
+}
+
+float flowCellSize(uint box)
+{
+  return (flow.boxes[box].maximum.x - flow.boxes[box].minimum.x) / float(flow.boxes[box].size.x * 8u);
+}
+
+// The stretch of a ray inside a box, within 0 to farthest. Returns false when it misses the box.
+bool flowClip(uint box, vec3 origin, vec3 direction, float farthest, out float entry, out float leave)
+{
+  const vec3 inverse = 1.0f / select(abs(direction) < 1e-9f, vec3(1e-9f), direction);
+  const vec3 a = (flow.boxes[box].minimum - origin) * inverse;
+  const vec3 b = (flow.boxes[box].maximum - origin) * inverse;
+  const vec3 nearest = min(a, b);
+  const vec3 furthest = max(a, b);
+  entry = max(max(nearest.x, nearest.y), max(nearest.z, 0.0f));
+  leave = min(min(furthest.x, furthest.y), min(furthest.z, farthest));
+  return leave > entry;
+}
+
+// The distance from a cell position to where a ray leaves the brick it is in, in the units of perUnit.
+float flowDistanceToBrickEnd(vec3 cell, ivec3 brick, vec3 perUnit)
+{
+  const vec3 ends = vec3(brick * 8) + step(vec3(0.0f), perUnit) * 8.0f;
+  const vec3 distances = select(abs(perUnit) < 1e-9f, vec3(1e30f), (ends - cell) / perUnit);
+  return min(distances.x, min(distances.y, distances.z));
+}

@@ -2485,6 +2485,32 @@ in-memory layer has no save button.
 
 ---
 
+## Physics effects (named exports)
+
+```c
+#include <remix/remix_physics_ext.h>
+
+remixapi_ErrorCode remixapi_GetPhysicsCapabilitiesEXT(remixapi_PhysicsCapabilitiesEXT* out);
+remixapi_ErrorCode remixapi_CreateExplosionEXT(const remixapi_ExplosionInfoEXT* info, remixapi_ExplosionHandleEXT* out);
+remixapi_ErrorCode remixapi_DestroyExplosionEXT(remixapi_ExplosionHandleEXT explosion);
+remixapi_ErrorCode remixapi_EmitVolumeSourcesEXT(const remixapi_VolumeSourceEXT* sources, uint32_t count);
+remixapi_ErrorCode remixapi_GetPhysicsStatisticsEXT(remixapi_PhysicsStatisticsEXT* out);
+```
+
+Explosions, fire, smoke and steam simulated by NVIDIA Flow, see
+[`documentation/FlowEffects.md`](../documentation/FlowEffects.md). The header describes the structures. OpenRemix has the same
+functions under the same names. Resolve each export with `GetProcAddress`; they are not members of `remixapi_Interface`, and
+the 32-bit bridge does not forward them.
+
+- Set `rtx.flow.enable` first. While it is off the calls succeed and show nothing.
+- `GetPhysicsCapabilitiesEXT` says which kinds of source are simulated. Hide the game's own sprites only for those. The first call
+  also makes the simulations ready ahead of the first effect.
+- `CreateExplosionEXT` starts an explosion at the next frame. It ends by itself.
+- `EmitVolumeSourcesEXT` passes the sources of one frame. Pass a fire or a jet of steam again every frame while it lasts, with the
+  same `group`.
+
+---
+
 ## Distortion volumes — `SetDistortionVolumes` (1.9)
 
 ```c

@@ -5548,6 +5548,12 @@ namespace dxvk {
       ImGui::Unindent();
     }
 
+    if (RemixGui::CollapsingHeader("Fire, Smoke and Steam", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      common->metaFlowEffects().showImguiSettings();
+      ImGui::Unindent();
+    }
+
     if (RemixGui::CollapsingHeader("Subsurface Scattering", collapsingHeaderClosedFlags)) {
       ImGui::Indent();
 

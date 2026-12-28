@@ -152,6 +152,12 @@ No code from these projects is copied. The ideas are reimplemented here.
   It is used as the `submodules/numos` submodule and keeps its own `LICENSE`, `NOTICE` and
   third-party notices. The runtime's adapter for it (`rtx_numos*`) is part of this repository.
 
+### NVIDIA Flow (JaneX)
+
+- **Simulated fire, smoke and steam** use NVIDIA Flow from JaneX (https://github.com/Veitaserum4/JaneX), a fork of
+  NVIDIA PhysX under the BSD 3-Clause License. It is used as the `submodules/janex` submodule. The notice is in
+  `ThirdPartyLicenses.txt`. The simulation's settings, its registry and the volume march come from the same author's work for OpenRemix.
+
 ### The tone curve, Prism and the halocedlaart Halo CE path-tracer addon
 
 - **Tone curve and color grade** (`tonemap_operator.slangh`): by TheGreatHmmmmm, a

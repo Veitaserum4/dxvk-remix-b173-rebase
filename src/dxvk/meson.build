@@ -565,6 +565,14 @@ dxvk_src = files([
   'rtx_render/rtx_wave_size.h',
   'rtx_render/rtx_wave_size_choice.h',
   'rtx_render/rtx_air_shadow.cpp',
+  'rtx_render/rtx_flow_effects.cpp',
+  'rtx_render/rtx_flow_effects.h',
+  'rtx_render/rtx_flow_movers.cpp',
+  'rtx_render/rtx_flow_movers.h',
+  'rtx_render/rtx_flow_registry.cpp',
+  'rtx_render/rtx_flow_registry.h',
+  'rtx_render/rtx_flow_scene.cpp',
+  'rtx_render/rtx_flow_scene.h',
   'rtx_render/rtx_air_shadow.h',
   'rtx_render/rtx_xess.cpp',
   'rtx_render/rtx_xess.h',
@@ -679,6 +687,18 @@ dxvk_src = files([
   'imgui/implot_internal.h',
   'imgui/implot_items.cpp',
 ])
+
+# These need NVIDIA Flow.
+if is_variable('flow_lib')
+  dxvk_src += files([
+    'rtx_render/rtx_flow_simulation.cpp',
+    'rtx_render/rtx_flow_simulation.h',
+    'rtx_render/rtx_flow_targets.cpp',
+    'rtx_render/rtx_flow_targets.h',
+    'rtx_render/rtx_flow_volume.cpp',
+    'rtx_render/rtx_flow_volume.h',
+  ])
+endif
 
 thread_dep = dependency('threads')
 
@@ -805,7 +825,7 @@ endif
 dxvk_deps += [ fsr_dep ]
 # NV-DXVK end
 
-dxvk_deps += [ numos_dep ]
+dxvk_deps += [ numos_dep, flow_dep ]
 
 if enable_rtxio
   dxvk_deps += rtxio_dep

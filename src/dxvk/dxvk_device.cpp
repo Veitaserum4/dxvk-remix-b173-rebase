@@ -702,6 +702,7 @@ namespace dxvk {
     // The SCCR shell manager's scratch allocator holds a device reference.
     metaSccrShell().onDestroy();
     metaFrameExport().onDestroy();
+    metaFlowEffects().onDestroy();
 
     m_primaryDirectLightDenoiser.get().onDestroy();
     m_primaryIndirectLightDenoiser.get().onDestroy();

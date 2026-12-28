@@ -140,6 +140,8 @@ struct RasterGeometry {
   RasterBuffer blendIndicesBuffer;
 
   AxisAlignedBoundingBox boundingBox;
+  // The bounds of a mesh made through the Remix API, whose boundingBox stays empty so that anti-culling leaves the mesh alone.
+  AxisAlignedBoundingBox hostBounds;
 
   remixapi_MaterialHandle externalMaterial = nullptr;
   remixapi_MeshHandle externalMesh = nullptr;

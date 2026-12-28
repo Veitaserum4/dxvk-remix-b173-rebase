@@ -187,6 +187,7 @@ private:
 
   void processLight(Args& args, const pxr::UsdPrim& lightPrim, const bool isOverride);
   void processLens(Args& args, const pxr::UsdPrim& lensPrim);
+  void processFlowEmitter(Args& args, const pxr::UsdPrim& prim);
   void processGraph(Args& args, const uint32_t index);
   void addPreservedOriginal(Args& args);
   bool processReplacement(Args& args);
@@ -1158,6 +1159,45 @@ void UsdMod::Impl::processLens(Args& args, const pxr::UsdPrim& lensPrim) {
   args.meshes.push_back(std::move(replacement));
 }
 
+void UsdMod::Impl::processFlowEmitter(Args& args, const pxr::UsdPrim& prim) {
+  using flow::AuthoredEmitter;
+  const std::string kind = getLensAttribute(prim, "openremix:flow:kind", pxr::TfToken()).GetString();
+  if (kind.empty() || !getLensAttribute(prim, "openremix:flow:enabled", true)) {
+    return;
+  }
+  AuthoredEmitter emitter;
+  if (kind == "fire") {
+    emitter.kind = AuthoredEmitter::Fire;
+  } else if (kind == "smoke") {
+    emitter.kind = AuthoredEmitter::Smoke;
+  } else if (kind == "steam") {
+    emitter.kind = AuthoredEmitter::Steam;
+  } else {
+    Logger::warn(str::format("The emitter at ", prim.GetPath().GetString(), " is ignored: openremix:flow:kind \"", kind,
+                             "\" is not fire, smoke or steam."));
+    return;
+  }
+  const auto number = [&](const char* name, float fallback, float low, float high) {
+    const float value = getLensAttribute(prim, name, fallback);
+    return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
+  };
+  emitter.radius = number("openremix:flow:radius", 10.f, 1e-4f, 1e6f);
+  emitter.strength = number("openremix:flow:strength", 1.f, 0.f, 4.f);
+  emitter.shade = number("openremix:flow:shade", emitter.kind == AuthoredEmitter::Smoke ? 0.3f : 1.f, 0.f, 1.f);
+  emitter.distance = number("openremix:flow:distance", 40.f, 1.f, 1000.f);
+  const pxr::GfVec3f velocity = getLensAttribute(prim, "openremix:flow:velocity", pxr::GfVec3f(0.f));
+  std::copy_n(velocity.data(), 3, emitter.velocity);
+
+  // The emitter is placed like the replacement's meshes, relative to the root's parent.
+  bool resetXformStack;
+  const pxr::GfMatrix4f emitterToRoot = pxr::GfMatrix4f(args.xformCache.ComputeRelativeTransform(prim, args.rootPrim.GetParent(), &resetXformStack));
+  AssetReplacement replacement(prim.GetPrimPath().GetString());
+  replacement.type = AssetReplacement::eFlowEmitter;
+  replacement.replacementToObject = Matrix4(reinterpret_cast<const float(&)[4][4]>(emitterToRoot));
+  replacement.flowEmitter = emitter;
+  args.meshes.push_back(std::move(replacement));
+}
+
 void UsdMod::Impl::processGraph(Args& args, const uint32_t meshIndex) {
   pxr::UsdPrim graphPrim = args.rootPrim.GetStage()->GetPrimAtPath(pxr::SdfPath(args.meshes[meshIndex].primPath));
   args.meshes[meshIndex].graphState = std::make_shared<RtGraphState>(GraphUsdParser::parseGraph(*args.target, graphPrim, args.pathHashToIndexMap));
@@ -1528,7 +1568,7 @@ void UsdMod::Impl::processPointInstancer(Args& args, const pxr::UsdPrim& prim) {
         if (!useFastPathForPointInstancerLights && args.meshes[meshInd].type == AssetReplacement::eLight) {
           numNewMeshes += instanceToObjectTransforms.size() - 1;
         }
-        if (args.meshes[meshInd].type == AssetReplacement::eLens) {
+        if (args.meshes[meshInd].type == AssetReplacement::eLens || args.meshes[meshInd].type == AssetReplacement::eFlowEmitter) {
           numNewMeshes += instanceToObjectTransforms.size() - 1;
         }
       }
@@ -1568,7 +1608,8 @@ void UsdMod::Impl::processPointInstancer(Args& args, const pxr::UsdPrim& prim) {
           // Update the transforms for the first instance separately, since it already exists in the meshes vector.
           {
             const Matrix4 composedReplacementToObject = instanceToObjectTransforms[0] * replacementToInstance;
-            if (args.meshes[meshInd].type == AssetReplacement::eMesh || args.meshes[meshInd].type == AssetReplacement::eLens) {
+            if (args.meshes[meshInd].type == AssetReplacement::eMesh || args.meshes[meshInd].type == AssetReplacement::eLens ||
+                args.meshes[meshInd].type == AssetReplacement::eFlowEmitter) {
               args.meshes[meshInd].replacementToObject = composedReplacementToObject;
             } else if (args.meshes[meshInd].lightData.has_value()){
               const pxr::GfMatrix4f pxrReplacementToObject = pxr::GfMatrix4f(reinterpret_cast<const float(&)[4][4]>(composedReplacementToObject));
@@ -1588,7 +1629,8 @@ void UsdMod::Impl::processPointInstancer(Args& args, const pxr::UsdPrim& prim) {
             args.meshes.back().pointInstanceIndex = instanceInd;
             // Append the meshToProtoRoot transform
             const Matrix4 composedReplacementToObject = instanceToObjectTransforms[instanceInd] * replacementToInstance;
-            if (args.meshes[index].type == AssetReplacement::eMesh || args.meshes[index].type == AssetReplacement::eLens) {
+            if (args.meshes[index].type == AssetReplacement::eMesh || args.meshes[index].type == AssetReplacement::eLens ||
+                args.meshes[index].type == AssetReplacement::eFlowEmitter) {
               args.meshes[index].replacementToObject = composedReplacementToObject;
             } else if (args.meshes[index].lightData.has_value()){
               const pxr::GfMatrix4f pxrReplacementToObject = pxr::GfMatrix4f(reinterpret_cast<const float(&)[4][4]>(composedReplacementToObject));
@@ -1748,6 +1790,9 @@ void UsdMod::Impl::processReplacementRecursive(Args& args, const pxr::UsdPrim& p
 
   if (!isRoot && prim.HasAPI(pxr::TfToken(lens_usd::kApiName))) {
     processLens(args, prim);
+  }
+  if (!isRoot && prim.GetAttribute(pxr::TfToken("openremix:flow:kind")).HasAuthoredValue()) {
+    processFlowEmitter(args, prim);
   }
 
   auto children = prim.GetFilteredChildren(pxr::UsdPrimIsActive);

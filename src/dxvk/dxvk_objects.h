@@ -64,6 +64,7 @@
 #include "rtx_render/rtx_dust_particles.h"
 #include "rtx_render/rtx_raster_particles.h"
 #include "rtx_render/rtx_air_shadow.h"
+#include "rtx_render/rtx_flow_effects.h"
 #include "rtx_render/rtx_ray_views.h"
 #include "rtx_render/rtx_particle_system.h"
 #include "rtx_render/rtx_point_instancer_system.h"
@@ -395,6 +396,10 @@ namespace dxvk {
       return m_airShadow.get(m_device);
     }
 
+    RtxFlowEffects& metaFlowEffects() {
+      return m_flowEffects.get(m_device);
+    }
+
     RtxParticleSystemManager& metaParticleSystem() {
       return m_particleSystem.get(m_device);
     }
@@ -523,6 +528,7 @@ namespace dxvk {
     Lazy<RtxDustParticles>                  m_dustParticles;
     Lazy<RtxRasterParticles>                m_rasterParticles;
     Lazy<RtxAirShadow>                      m_airShadow;
+    Lazy<RtxFlowEffects>                    m_flowEffects;
     Lazy<RtxParticleSystemManager>          m_particleSystem;
     Lazy<RtxPointInstancerSystem>            m_pointInstancerSystem;
     Lazy<RtxRasterFirstHit>                  m_rasterFirstHit;

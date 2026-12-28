@@ -110,6 +110,10 @@ StructuredBuffer<uint4> lightBvhNodes;
 layout(binding = BINDING_LIGHT_SAMPLING_STATS)
 RWStructuredBuffer<uint> LightSamplingStats;
 
+// Smoke seen from the sun, see rtx/algorithm/flow_shadow.slangh.
+layout(binding = BINDING_FLOW_SUN_SHADOW)
+Sampler2D<float4> FlowSunShadowMap;
+
 layout(binding = BINDING_BILLBOARDS_BUFFER) 
 StructuredBuffer<MemoryBillboard> billboards;
 

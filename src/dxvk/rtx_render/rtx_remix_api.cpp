@@ -48,6 +48,7 @@
 #include "rtx_raster_particles.h"
 
 #include <remix/remix_c.h>
+#include <remix/remix_physics_ext.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
 #include "rtx_remix_api_light.h"
@@ -2559,6 +2560,21 @@ namespace {
     }
   }
 
+  dxvk::AxisAlignedBoundingBox boundsOf(const remixapi_HardcodedVertex* vertices, size_t count) {
+    dxvk::AxisAlignedBoundingBox bounds;
+    for (size_t i = 0; i < count; ++i) {
+      for (int axis = 0; axis < 3; ++axis) {
+        bounds.minPos[axis] = std::min(bounds.minPos[axis], vertices[i].position[axis]);
+        bounds.maxPos[axis] = std::max(bounds.maxPos[axis], vertices[i].position[axis]);
+      }
+    }
+    return bounds;
+  }
+
+  dxvk::flow::FlowRegistry& flowRegistry(dxvk::RemixApiDevice* remixDevice) {
+    return remixDevice->GetDXVKDevice()->getCommon()->metaFlowEffects().registry();
+  }
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
     const remixapi_MeshInfo* info,
     remixapi_MeshHandle* out_handle) try {
@@ -2791,6 +2807,7 @@ namespace {
         dst.cullMode = VK_CULL_MODE_NONE; // this will be overwritten by the instance info at draw time
         dst.frontFace = VK_FRONT_FACE_CLOCKWISE;
         dst.vertexCount = src.vertices_count; assert(src.vertices_count < std::numeric_limits<uint32_t>::max());
+        dst.hostBounds = boundsOf(src.vertices_values, src.vertices_count);
         dst.positionBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, position), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32B32_SFLOAT };
         dst.normalBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, normal), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32B32_SFLOAT };
         dst.texcoordBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, texcoord), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32_SFLOAT };
@@ -2970,6 +2987,7 @@ namespace {
       dst.cullMode = VK_CULL_MODE_NONE; // this will be overwritten by the instance info at draw time
       dst.frontFace = VK_FRONT_FACE_CLOCKWISE;
       dst.vertexCount = static_cast<uint32_t>(src.vertices.size());
+      dst.hostBounds = boundsOf(src.vertices.data(), src.vertices.size());
       assert(src.vertices.size() < std::numeric_limits<uint32_t>::max());
       dst.positionBuffer = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, position), sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32B32_SFLOAT };
       dst.normalBuffer   = dxvk::RasterBuffer { vertexSlice, offsetof(remixapi_HardcodedVertex, normal),   sizeof(remixapi_HardcodedVertex), VK_FORMAT_R32G32B32_SFLOAT };
@@ -5769,6 +5787,75 @@ extern "C"
     emitAssetKey(remixDevice, info->pNext, reinterpret_cast<uint64_t>(handle), false);
     return REMIXAPI_ERROR_CODE_SUCCESS;
   } REMIXAPI_CATCH("UpdateMaterial")
+
+  // ---- Physics effects (remix_physics_ext.h) --------------------------------------------------------------------------
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetPhysicsCapabilitiesEXT(remixapi_PhysicsCapabilitiesEXT* out) try {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (!out || out->sType != REMIXAPI_STRUCT_TYPE_PHYSICS_CAPABILITIES_EXT) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const remixapi_PhysicsCapabilitiesEXT capabilities = flowRegistry(remixDevice).capabilities();
+    out->flags = capabilities.flags;
+    out->maxExplosions = capabilities.maxExplosions;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  } REMIXAPI_CATCH("GetPhysicsCapabilitiesEXT")
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateExplosionEXT(
+      const remixapi_ExplosionInfoEXT* info, remixapi_ExplosionHandleEXT* out) try {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (!info) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    return flowRegistry(remixDevice).create(*info, out);
+  } REMIXAPI_CATCH("CreateExplosionEXT")
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyExplosionEXT(remixapi_ExplosionHandleEXT explosion) try {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    return flowRegistry(remixDevice).destroy(explosion);
+  } REMIXAPI_CATCH("DestroyExplosionEXT")
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetPhysicsStatisticsEXT(remixapi_PhysicsStatisticsEXT* out) try {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (!out || out->structSize < sizeof(remixapi_PhysicsStatisticsEXT)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    *out = flowRegistry(remixDevice).statistics();
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  } REMIXAPI_CATCH("GetPhysicsStatisticsEXT")
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_EmitVolumeSourcesEXT(const remixapi_VolumeSourceEXT* sources, uint32_t count) try {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    std::vector<dxvk::flow::VolumeSource> converted;
+    if ((count && !sources) || !dxvk::flow::convertVolumeSources(sources, count, converted)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if (converted.empty()) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    // Through the command stream, so that the sources belong to the frame they are passed in.
+    std::lock_guard lock { s_mutex };
+    auto devLock = remixDevice->LockDevice();
+    remixDevice->EmitCs([converted = std::move(converted)](dxvk::DxvkContext* ctx) {
+      ctx->getCommonObjects()->metaFlowEffects().registry().emit(converted);
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  } REMIXAPI_CATCH("EmitVolumeSourcesEXT")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateConfigLayer(
       const remixapi_ConfigLayerInfoEXT* info, uint64_t* out_handle) try {

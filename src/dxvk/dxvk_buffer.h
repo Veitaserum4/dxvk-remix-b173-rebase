@@ -358,6 +358,10 @@ namespace dxvk {
 
     VkDeviceAddress getDeviceAddress();
 
+    // Returns a new handle to the memory of a buffer created with DxvkSharedHandleMode::Export, which the caller closes.
+    // Returns INVALID_HANDLE_VALUE when there is none.
+    HANDLE sharedHandle() const;
+
     // NV-DXVK start: buffer clones for orphaned slices
     /**
      * \brief Creates a clone of the buffer

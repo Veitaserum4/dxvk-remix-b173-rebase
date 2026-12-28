@@ -78,6 +78,9 @@
 // while rtx.lightSampling.logDirectStats is on. The host logs them as [LightSamplingStats].
 #define BINDING_LIGHT_SAMPLING_STATS             219
 
+// The sun's shadow of simulated smoke, see rtx/algorithm/flow_shadow.slangh.
+#define BINDING_FLOW_SUN_SHADOW                  220
+
 #define COMMON_MAX_BINDING                       BINDING_LIGHT_IDENTITY_BUFFER
 #define COMMON_NUM_BINDINGS                      (COMMON_MAX_BINDING + 1)
 
@@ -124,6 +127,7 @@
   STRUCTURED_BUFFER(BINDING_LIGHT_IDENTITY_BUFFER)             \
   STRUCTURED_BUFFER(BINDING_LIGHT_BVH_BUFFER)                       \
   RW_STRUCTURED_BUFFER(BINDING_LIGHT_SAMPLING_STATS)                \
+  SAMPLER2D(BINDING_FLOW_SUN_SHADOW)                                \
   CONSTANT_BUFFER(BINDING_SKY_ARGS)                                 \
   TEXTURE2D(BINDING_ATMOSPHERE_TRANSMITTANCE_LUT)                   \
   TEXTURE2D(BINDING_ATMOSPHERE_MULTISCATTERING_LUT)                 \

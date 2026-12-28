@@ -28,6 +28,7 @@
 
 #include "rtx_fork_hooks.h"
 #include "rtx_light_manager.h"
+#include "rtx_flow_effects.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_context.h"
 #include "rtx_game_sky_light.h"
@@ -261,7 +262,9 @@ namespace dxvk {
 
     const auto mode = fallbackLightMode();
 
-    const bool noLightsPresent = m_lights.empty() && m_externallyTrackedLights.empty() && m_externalActiveLightList.empty();
+    // The lights of simulated fires come and go, and the fallback light must not go when one starts.
+    const bool noLightsPresent = m_lights.empty() && m_externallyTrackedLights.empty() &&
+      std::all_of(m_externalActiveLightList.begin(), m_externalActiveLightList.end(), RtxFlowEffects::isFireLight);
 
     if (const std::optional<GameSkyLight> skyLight = originalSkyLight(); skyLight.has_value()) {
       // The game's original sky has no light of its own in the scene, so its sun or moon takes the place of the fallback light.

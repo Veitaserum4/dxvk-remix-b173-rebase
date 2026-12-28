@@ -1,0 +1,27 @@
+#pragma once
+
+#include "rtx/pass/flow/flow_shadow_args.h"
+
+// Returns how much of a light the simulated smoke between a position and that light lets through. Only the sun, the
+// light of cb.flowShadow, is shaded. Returns 1 for the others and where there is no smoke.
+// The smoke is taken to be spread evenly between where it begins and ends, which a surface inside it shows.
+float flowSunShadow(vec3 position, vec3 directionToLight)
+{
+  if (!cb.flowShadow.enable || dot(directionToLight, cb.flowShadow.toSun) < 0.9995f)
+  {
+    return 1.0f;
+  }
+  const vec3 local = position - cb.flowShadow.origin;
+  const vec2 uv = vec2(dot(local, cb.flowShadow.right) * cb.flowShadow.inverseWidth,
+                       dot(local, cb.flowShadow.up) * cb.flowShadow.inverseHeight);
+  if (any(uv <= 0.0f) || any(uv >= 1.0f))
+  {
+    return 1.0f;
+  }
+  const vec3 smoke = FlowSunShadowMap.SampleLevel(uv, 0.0f).xyz;
+  const float depth = dot(local, cb.flowShadow.toSun);
+  // Both depths are weighted by the optical depth, so that they blend at the smoke's edge.
+  const float begin = smoke.y / max(smoke.x, 1e-6f);
+  const float end = smoke.z / max(smoke.x, 1e-6f);
+  return exp(-smoke.x * saturate((end - depth) / max(end - begin, 1e-3f)));
+}

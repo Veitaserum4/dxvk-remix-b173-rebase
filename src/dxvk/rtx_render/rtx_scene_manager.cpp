@@ -2026,17 +2026,18 @@ namespace dxvk {
   void SceneManager::updateLensAnchor(const SceneDraw& input, const std::shared_ptr<const ReplacementBucket>& pReplacements,
                                       const ReplacementInstance& replacementInstance) {
     const std::vector<AssetReplacement>& replacements = pReplacements->replacements;
-    const bool hasLens = std::any_of(replacements.begin(), replacements.end(), [](const AssetReplacement& replacement) {
-      return replacement.type == AssetReplacement::eLens && replacement.lensData.has_value();
+    const bool hasAnchored = std::any_of(replacements.begin(), replacements.end(), [](const AssetReplacement& replacement) {
+      return (replacement.type == AssetReplacement::eLens && replacement.lensData.has_value()) ||
+             (replacement.type == AssetReplacement::eFlowEmitter && replacement.flowEmitter.has_value());
     });
-    if (!hasLens) {
+    if (!hasAnchored) {
       return;
     }
 
     const DrawCallTransforms& inputTransforms = input.getTransformData();
     if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
         !inputTransforms.instancesToObject->empty()) {
-      ONCE(Logger::warn("[Lens] A mesh replacement with lenses replaces a draw that the host GPU-instances. Its lenses are not placed."));
+      ONCE(Logger::warn("[Lens] A mesh replacement with lenses or fire and smoke emitters replaces a draw that the host GPU-instances. They are not placed."));
       return;
     }
 
@@ -2063,7 +2064,7 @@ namespace dxvk {
     }
 
     if (anchor == nullptr) {
-      ONCE(Logger::warn("[Lens] A mesh replacement with lenses has no mesh to place them on. Its lenses are not placed."));
+      ONCE(Logger::warn("[Lens] A mesh replacement with lenses or fire and smoke emitters has no mesh to place them on. They are not placed."));
       return;
     }
 
@@ -2073,6 +2074,9 @@ namespace dxvk {
       const AssetReplacement& replacement = replacements[i];
       if (replacement.type == AssetReplacement::eLens && replacement.lensData.has_value()) {
         lensAnchor.lensToAnchor.emplace_back(static_cast<uint32_t>(i), objectToAnchor * Matrix4d { replacement.replacementToObject });
+      }
+      if (replacement.type == AssetReplacement::eFlowEmitter && replacement.flowEmitter.has_value()) {
+        lensAnchor.emitterToAnchor.emplace_back(static_cast<uint32_t>(i), objectToAnchor * Matrix4d { replacement.replacementToObject });
       }
     }
 
@@ -2123,6 +2127,37 @@ namespace dxvk {
         const struct { uint64_t instanceId; uint64_t lensIndex; } key { anchor->getId(), index };
         const uint64_t id = XXH3_64bits(&key, sizeof(key)) | (1ull << 63);
         m_lensManager.addLens(id, current, &previous.pose);
+      }
+    }
+  }
+
+  void SceneManager::offerReplacementEmitters(flow::FlowRegistry& registry) {
+    ScopedCpuProfileZone();
+    std::lock_guard lock { m_lensAnchorMutex };
+    for (const auto& [anchor, lensAnchor] : m_lensAnchors) {
+      if (lensAnchor.emitterToAnchor.empty() || anchor->isHidden() || anchor->isMarkedForGC() || lensAnchor.bucket->stale) {
+        continue;
+      }
+      const Matrix4d anchorToWorld { anchor->getTransform() };
+      for (const auto& [index, emitterToAnchor] : lensAnchor.emitterToAnchor) {
+        flow::AuthoredEmitter emitter = *lensAnchor.bucket->replacements[index].flowEmitter;
+        const Matrix4d toWorld = anchorToWorld * emitterToAnchor;
+        const float velocity[3] = { emitter.velocity[0], emitter.velocity[1], emitter.velocity[2] };
+        double size = 0.0;
+        for (int row = 0; row < 3; ++row) {
+          double speed = 0.0;
+          for (int column = 0; column < 3; ++column) {
+            size += toWorld[column][row] * toWorld[column][row];
+            speed += toWorld[column][row] * velocity[column];
+          }
+          emitter.velocity[row] = static_cast<float>(speed);
+          emitter.position[row] = static_cast<float>(toWorld[3][row]);
+        }
+        emitter.radius *= static_cast<float>(std::sqrt(size / 3.0));
+        const struct { uint64_t instanceId; uint64_t emitterIndex; } key { anchor->getId(), index };
+        // The registry marks the groups of mods' emitters with one of the bits left out here.
+        emitter.id = XXH3_64bits(&key, sizeof(key)) >> 8;
+        registry.offer(emitter);
       }
     }
   }

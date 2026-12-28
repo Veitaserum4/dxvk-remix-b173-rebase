@@ -36,6 +36,7 @@
 #include "rtx_utils.h"
 #include "rtx_lights_data.h"
 #include "rtx_lens_types.h"
+#include "rtx_flow_registry.h"
 
 #include "rtx_point_instancer_distances.h"
 #include "rtx_zone.h"
@@ -66,6 +67,7 @@ namespace dxvk {
       eLight,
       eGraph,
       eLens,
+      eFlowEmitter,
       eNone,
     };
     Categorizer categories;
@@ -76,6 +78,8 @@ namespace dxvk {
     std::optional<RtxParticleSystemDesc> particleSystem;
     std::optional<LightData> lightData;
     std::optional<LensReplacement> lensData;
+    // Its position, velocity and radius are in the prim's space.
+    std::optional<flow::AuthoredEmitter> flowEmitter;
     // Shared pointer because multiple AssetReplacements can use the same material.
     // Set to null if the mesh should use the original material instead
     std::shared_ptr<MaterialData> materialData;

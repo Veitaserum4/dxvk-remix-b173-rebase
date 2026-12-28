@@ -39,6 +39,7 @@
 #include "rtx/pass/material_args.h"
 #include "rtx/pass/view_distance_args.h"
 #include "rtx/pass/sky_palette_args.h"
+#include "rtx/pass/flow/flow_shadow_args.h"
 #include "rtx/concept/light/light_types.h"
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/algorithm/nee_cache_data.h"
@@ -218,6 +219,8 @@ struct RaytraceArgs {
   ViewModelArgs viewModelArgs;
   ShadowTerminatorArgs shadowTerminatorArgs;
   SkyPaletteArgs skyPalette;  // rtx.skyProvider.palette* and displayLimitContrast
+
+  FlowShadowArgs flowShadow;  // rtx.flow, the smoke's shadow of the sun
 
   Camera renderTargetCamera;
 
