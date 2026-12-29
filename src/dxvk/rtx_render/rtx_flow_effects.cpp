@@ -454,6 +454,8 @@ namespace dxvk {
 
     // The cells of fires and steam, in metres. 0: nothing burns, there is no steam.
     float cells[SimulationCount] = {};
+    // How long the grid of each has been full, in seconds.
+    double crowded[SimulationCount] = {};
     double pace = 0.0;  // Seconds a frame, smoothed.
     bool slow = false;
     double clock = 0.0;  // Seconds the simulations have been given.
@@ -1135,13 +1137,15 @@ namespace dxvk {
         // A pyre burns in coarser cells than a campfire, because the grid has to hold it. What is left of a fire keeps its
         // cells: other cells are another grid, in which the last flames would go out at once.
         const bool fires = i == Fires;
-        state.cells[i] = of.empty()
-          ? 0.0f
-          : of.sources.empty()
-            ? state.cells[i]
-            : flowCells(flowRoom(of.sources, metersPerUnit, upAxis, fires ? FireOptions::sourceScale() : ExplosionOptions::spriteScale(),
-                                 fires ? 0.35f : 0.4f, fires ? 3.0f : 0.5f),
-                        detail.cells[i], detail.blocks[i], state.cells[i]);
+        if (of.empty()) {
+          state.cells[i] = 0.0f;
+          state.crowded[i] = 0.0;
+        } else if (!of.sources.empty()) {
+          const float wanted = flowCells(flowRoom(of.sources, metersPerUnit, upAxis, fires ? FireOptions::sourceScale() : ExplosionOptions::spriteScale(),
+                                                  fires ? 0.35f : 0.4f, fires ? 3.0f : 0.5f),
+                                         detail.cells[i], detail.blocks[i], state.cells[i]);
+          state.cells[i] = flowKeptCells(wanted, state.cells[i], simulation->report().activeBlocks, detail.blocks[i], seconds, state.crowded[i]);
+        }
         flowSettings.cellSize = state.cells[i] > 0.0f ? state.cells[i] : detail.cells[i];
         flowSettings.maxBlocks = detail.blocks[i];
         flowSettings.dustWeight = 0.0f;
