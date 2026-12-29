@@ -74,12 +74,21 @@ namespace dxvk::flow {
     }
   }
 
-  void FlowMovers::add(uint64_t key, const MoverBody& body, const float* model) {
+  void FlowMovers::add(uint64_t key, const MoverBody& body, const float* model, bool rigid) {
     auto& track = m_tracks[key];
     if (track.frame == m_frame) {
       return;
     }
-    const bool known = track.frame + 1 == m_frame && track.balls.size() == body.balls.size();
+    bool known = track.frame + 1 == m_frame && track.balls.size() == body.balls.size();
+    // A mesh that got another shape has not moved.
+    for (size_t i = 0; rigid && known && i < body.balls.size() && i < track.shape.size(); ++i) {
+      const auto& now = body.balls[i];
+      const auto& before = track.shape[i];
+      for (int k = 0; k < 3; ++k) {
+        known &= std::abs(now.centre[k] - before.centre[k]) <= now.radius * .001f;
+      }
+    }
+    track.shape = body.balls;
     track.frame = m_frame;
     track.balls.resize(body.balls.size());
     for (size_t i = 0; i < body.balls.size(); ++i) {

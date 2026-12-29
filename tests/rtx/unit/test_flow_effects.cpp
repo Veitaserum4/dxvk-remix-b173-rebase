@@ -215,6 +215,17 @@ int main() {
     require(pushing.size() == 4 && pushing[0].velocity[1] > 15 && approx(pushing[0].velocity[0], 0, 1e-3f), "A moving thing did not push");
     moved[13] = 4000;
     require(frame(moved).empty(), "A thing put elsewhere pushed");
+    // The sparks of a fire as one mesh: its box wanders, nothing moves.
+    auto sparks = rod;
+    const auto shapeless = [&](float by) {
+      for (auto& ball : sparks.balls) {
+        ball.centre[1] += by;
+      }
+      movers.begin(.01, .0254f);
+      movers.add(6, sparks, still);
+      return movers.end(8);
+    };
+    require(shapeless(0).empty() && shapeless(1).empty() && shapeless(1).empty(), "A mesh that changed its shape pushed");
   }
   {
     // The registry: an explosion ages, stops and goes; sources are of one frame, and their groups linger.

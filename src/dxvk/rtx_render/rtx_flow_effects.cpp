@@ -712,10 +712,12 @@ namespace dxvk {
       }
     }
 
-    // The scene's things.
+    // The scene's things. Not what is blended over the picture: glows, sparks and shafts of light move no air. A game may send
+    // all sparks of a fire as one mesh, which wanders and swells as they come and go.
     for (const RtInstance* instance : sceneManager.getInstanceTable()) {
       if (instance == nullptr || instance->isHidden() || instance->getFrameLastUpdated() + 1 < frameId || instance->isViewModel() ||
           instance->getBlas() == nullptr || instance->isCreatedByRenderer() || instance->surface.alphaState.isParticle ||
+          !instance->surface.alphaState.isBlendingDisabled ||
           instance->surface.alphaState.isDecal || instance->getVkInstance().mask == 0) {
         continue;
       }
@@ -750,7 +752,7 @@ namespace dxvk {
           std::none_of(regions.begin(), regions.end(), [&](const auto& list) { return overlaps(list, bounds); })) {
         continue;
       }
-      movers.add(instance->getId() * 0x9e3779b97f4a7c15ull, rigidBody(local), &transform[0][0]);
+      movers.add(instance->getId() * 0x9e3779b97f4a7c15ull, rigidBody(local), &transform[0][0], skinning.numBones == 0);
     }
 
     // Whoever holds the camera.

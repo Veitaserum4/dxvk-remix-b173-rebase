@@ -26,7 +26,7 @@ namespace dxvk::flow {
     // A frame `seconds` after the last one.
     void begin(double seconds, float metersPerUnit);
     // Something in this frame's scene, the same `key` in each, placed by a column-major transform.
-    void add(uint64_t key, const MoverBody& body, const float* model);
+    void add(uint64_t key, const MoverBody& body, const float* model, bool rigid = true);
     // A ball by itself (the player).
     void add(uint64_t key, const float (&position)[3], float radius);
     // This frame's, the ones that matter most first, at most `most`; what was
@@ -36,6 +36,7 @@ namespace dxvk::flow {
   private:
     struct Track {
       std::vector<MovingBall> balls;
+      std::vector<MoverBody::Ball> shape;  // in the mesh's own space
       uint64_t frame = 0;
     };
     void move(Track& track, bool known, size_t index, const float (&position)[3], float radius);
