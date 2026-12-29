@@ -34,9 +34,10 @@ Entry format:
 ### Simulated fire, smoke and steam (NVIDIA Flow)
 Explosions, fires, smoke and steam as fluids, drawn as volumes in the path traced frame. They light the scene, take its light, cast the
 sun's shadow, flow around walls and are pushed by what moves. Hosts ask for them through the Remix API and mods through
-`openremix:flow:*` attributes, both the same as in OpenRemix. When a host moves its render origin the effects stay where they are. New submodule `submodules/janex`, a fork of NVIDIA PhysX whose Flow
+`openremix:flow:*` attributes, both the same as in OpenRemix. When a host moves its render origin the effects stay where they are. Without the
+driver's shader cache the simulations take minutes to start: no frame waits for that, and hosts keep their sprites until then. New submodule `submodules/janex`, a fork of NVIDIA PhysX whose Flow
 exports bricks for path tracers. Without it the runtime builds without the effects.
-- Options: added `rtx.flow.enable` (default off) and `rtx.flow.*`. The graphics presets set `rtx.flow.quality`: Ultra High, High and Medium
+- Options: added `rtx.flow.enable` (default off) and `rtx.flow.*`. `rtx.flow.emission.displayLevel` keeps flames equally bright at any exposure. The graphics presets set `rtx.flow.quality`: Ultra High, High and Medium
   Medium, Low Low.
 - Measured: not yet.
 - Commits: the commit that adds this entry.

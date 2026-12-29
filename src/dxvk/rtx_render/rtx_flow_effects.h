@@ -92,6 +92,11 @@ namespace dxvk {
       RTX_OPTION_ARGS("rtx.flow.emission", float, scale, 40.0f,
         "The radiance that a metre of the hottest gas emits.",
         args.minValue = 0.0f, args.maxValue = 10000.0f);
+      RTX_OPTION_ARGS("rtx.flow.emission", float, displayLevel, 0.0f,
+        "How bright a metre of the hottest gas is in the picture, before tone mapping, at any exposure. For games whose own flames are "
+        "always equally bright on the screen. It takes the place of rtx.flow.emission.scale for the look of the flames, while the lights "
+        "that they cast still follow that one. 0: off.",
+        args.minValue = 0.0f, args.maxValue = 1000.0f);
     };
 
     struct ExplosionOptions {

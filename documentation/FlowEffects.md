@@ -64,6 +64,7 @@ the surface the ray met, and lays the result over the frame. At a mirror (a pixe
 the mirror again with a ray query and marches the reflected ray as well. Other reflections do not show the smoke.
 
 - **Fire** emits by its temperature: a blackbody color between `rtx.flow.emission.kelvinMin` and `kelvinMax`.
+  `rtx.flow.emission.displayLevel` ties its brightness to the exposure, for games whose own flames look the same in a dark room and at noon.
 - **The sun** is the scene's brightest distant light. Its light at a cell is what the smoke lets through, times one shadow ray
   a box for the scene, times the sky provider's cloud shadow.
 - **All other light** is the volumetric radiance cache's, without the sun's share. The cache runs at Low at least while

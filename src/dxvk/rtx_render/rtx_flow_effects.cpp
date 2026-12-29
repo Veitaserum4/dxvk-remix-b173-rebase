@@ -367,6 +367,7 @@ namespace dxvk {
     std::unique_ptr<FlowTargets> targets[SimulationCount];
     std::unique_ptr<FlowSimulation> simulations[SimulationCount];
     std::future<Started> starting[SimulationCount];
+    std::chrono::steady_clock::time_point startedAt[SimulationCount];
 #endif
     bool failed[SimulationCount] = {};
     bool computeQueue = false;
@@ -904,6 +905,8 @@ namespace dxvk {
 
     // A simulation takes about a third of a second to start (its device, memory and pipelines). Each starts on a thread of its
     // own as soon as a host asks for physics effects, one after the other. Its driver calls hold up the frame's otherwise.
+    // Without the driver's shader cache (a first start, a new driver, a full cache) it takes minutes. The capabilities leave out
+    // what is still starting, so the host keeps its own sprites that long.
     const bool ahead = warmStart() && m_registry.asked();
     bool startingNow = false;
     for (uint32_t i = 0; i < SimulationCount; ++i) {
@@ -924,6 +927,7 @@ namespace dxvk {
         FlowSettings warm;
         warm.maxBlocks = detail.blocks[i];
         warm.cellSize = detail.cells[i];
+        state.startedAt[i] = std::chrono::steady_clock::now();
         state.starting[i] = std::async(std::launch::async, [uuid, warm, queue = computeQueue()] {
           uint8_t id[VK_UUID_SIZE];
           std::copy(uuid.begin(), uuid.end(), id);
@@ -936,8 +940,10 @@ namespace dxvk {
         });
       }
       startingNow = true;
-      // An explosion or a fire that comes before its simulation is ready waits for it. Steam does not.
-      if ((!needed || i == Vapour) && state.starting[i].wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      // An explosion or a fire that comes before its simulation is ready waits for it, but not for long. Steam does not.
+      constexpr auto kLongestWait = std::chrono::milliseconds(500);
+      const auto until = needed && i != Vapour ? state.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
+      if (state.starting[i].wait_until(until) != std::future_status::ready) {
         continue;
       }
       State::Started started = state.starting[i].get();
@@ -1141,10 +1147,13 @@ namespace dxvk {
     m_visible = std::any_of(state.volumes.begin(), state.volumes.end(), [](const auto& v) { return v != nullptr; });
 
     uint32_t flags = 0;
-    if (!state.failed[Explosions]) {
+    const auto offered = [&](uint32_t i) { 
+      return enabled[i] && !state.failed[i] && (state.simulations[i] != nullptr || (!ahead && !state.starting[i].valid()));
+    };
+    if (offered(Explosions)) {
       flags = REMIXAPI_PHYSICS_FLOW_VOLUMES_EXT | REMIXAPI_PHYSICS_TRACED_VOLUMES_EXT;
-      flags |= enabled[Fires] && !state.failed[Fires] ? REMIXAPI_PHYSICS_FLAME_SOURCES_EXT : 0u;
-      flags |= enabled[Vapour] && !state.failed[Vapour] ? REMIXAPI_PHYSICS_VAPOUR_SOURCES_EXT : 0u;
+      flags |= offered(Fires) ? REMIXAPI_PHYSICS_FLAME_SOURCES_EXT : 0u;
+      flags |= offered(Vapour) ? REMIXAPI_PHYSICS_VAPOUR_SOURCES_EXT : 0u;
       flags |= push() > 0.0f ? REMIXAPI_PHYSICS_PUSH_SOURCES_EXT : 0u;
     }
     m_registry.setCapabilities(flags, maxExplosions());
@@ -1294,8 +1303,14 @@ namespace dxvk {
     }
     const float radianceScale = PreExposure::get() * HostCalibration::lightScale();
     const auto table = flowEmissionTable(emission);
+    float glowScale = radianceScale;
+    const float exposure = PreExposure::trackedExposure();
+    if (EmissionOptions::displayLevel() > 0.0f && std::isfinite(exposure) && exposure > 0.0f) {
+      const auto& hottest = table.back();
+      glowScale = EmissionOptions::displayLevel() * PreExposure::get() / (exposure * std::max({ hottest[0], hottest[1], hottest[2], 1e-6f }));
+    }
     for (uint32_t i = 0; i < FLOW_EMISSION_ENTRIES; ++i) {
-      args.emission[i] = vec4(table[i][0] * radianceScale, table[i][1] * radianceScale, table[i][2] * radianceScale, table[i][3]);
+      args.emission[i] = vec4(table[i][0] * glowScale, table[i][1] * glowScale, table[i][2] * glowScale, table[i][3]);
     }
     args.marchSteps = detail.marchSteps;
     args.maxTemperature = emission.temperatureMax;
@@ -1332,7 +1347,7 @@ namespace dxvk {
         out.contrast = box.contrast;
         out.meanSmoke = box.meanSmoke;
         // The steam has its own glow of zero.
-        out.firePower = vec3(glow.power[0] * radianceScale, glow.power[1] * radianceScale, glow.power[2] * radianceScale);
+        out.firePower = vec3(glow.power[0] * glowScale, glow.power[1] * glowScale, glow.power[2] * glowScale);
         out.fireCentre = Vector3(glow.centre[0], glow.centre[1], glow.centre[2]) - renderToSimulation;
         out.fireSpread = glow.radius;
         for (int corner = 0; corner < 8; ++corner) {
