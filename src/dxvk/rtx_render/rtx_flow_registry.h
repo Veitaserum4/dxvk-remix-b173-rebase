@@ -81,12 +81,15 @@ namespace dxvk::flow {
     std::vector<VolumeSource> splashes; // what struck water since the last frame (VOLUME_SOURCE_SPLASH)
     std::vector<VolumeSource> vapours;  // the frame's vapour sources, like its flames
     bool vapoursVisible = false;
+    std::vector<VolumeSource> hands;    // the frame's flames on the viewer's hands
+    bool handsVisible = false;
     std::vector<VolumeSource> pushes; // what moves the smoke (VOLUME_SOURCE_PUSH), and shots since the last frame (SHOT)
     // The explosions, the flames or the vapour alone, each as the frame of a
     // simulation of its own.
     FlowFrame smokeFrame() const;
     FlowFrame flameFrame() const;
     FlowFrame vapourFrame() const;
+    FlowFrame handsFrame() const;
     bool empty() const { return explosions.empty() && sources.empty() && !sourcesVisible; }
   };
 
@@ -204,13 +207,13 @@ namespace dxvk::flow {
     mutable std::mutex m_mutex;
     mutable std::atomic<bool> m_asked{false};
     std::vector<Entry> m_entries; // oldest first
-    std::vector<VolumeSource> m_sources, m_flames, m_vapours, m_pushes;
+    std::vector<VolumeSource> m_sources, m_flames, m_vapours, m_hands, m_pushes;
     std::vector<VolumeSource> m_splashes; // since the last publish
     std::vector<AuthoredEmitter> m_offered;
     std::vector<uint64_t> m_atWork;    // the authored ones the last frame took
     uint32_t m_maxSources = 256;
     std::vector<SourceGroup> m_groups;
-    double m_sinceSource = 1e30, m_sinceFlame = 1e30, m_sinceVapour = 1e30; // seconds since a frame had one
+    double m_sinceSource = 1e30, m_sinceFlame = 1e30, m_sinceVapour = 1e30, m_sinceHands = 1e30; // seconds since a frame had one
     remixapi_ExplosionHandleEXT m_next = 1;
     uint64_t m_frame = 0;
     uint32_t m_flags = 0, m_maxExplosions = 8;

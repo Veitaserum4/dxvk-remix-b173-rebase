@@ -13,7 +13,7 @@ namespace dxvk::flow {
                                     REMIXAPI_EXPLOSION_SOURCES_EXT;
     constexpr uint32_t kSourceFlags = REMIXAPI_VOLUME_SOURCE_FIRE_EXT | REMIXAPI_VOLUME_SOURCE_SMOKE_EXT | REMIXAPI_VOLUME_SOURCE_FLAME_EXT |
                                      REMIXAPI_VOLUME_SOURCE_SPLASH_EXT | REMIXAPI_VOLUME_SOURCE_VAPOUR_EXT |
-                                     REMIXAPI_VOLUME_SOURCE_PUSH_EXT | REMIXAPI_VOLUME_SOURCE_SHOT_EXT;
+                                     REMIXAPI_VOLUME_SOURCE_PUSH_EXT | REMIXAPI_VOLUME_SOURCE_SHOT_EXT | REMIXAPI_VOLUME_SOURCE_VIEW_EXT;
     constexpr uint32_t kLoneFlags = REMIXAPI_VOLUME_SOURCE_VAPOUR_EXT | REMIXAPI_VOLUME_SOURCE_PUSH_EXT | REMIXAPI_VOLUME_SOURCE_SHOT_EXT;
     bool finite(const remixapi_Float3D& v) {
       return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -63,8 +63,11 @@ namespace dxvk::flow {
     if (!(source.flags & kSourceFlags) || (source.flags & ~kSourceFlags)) {
       return "no or unknown flags";
     }
-    if ((source.flags & REMIXAPI_VOLUME_SOURCE_FLAME_EXT) && source.flags != REMIXAPI_VOLUME_SOURCE_FLAME_EXT) {
+    if ((source.flags & REMIXAPI_VOLUME_SOURCE_FLAME_EXT) && (source.flags & ~REMIXAPI_VOLUME_SOURCE_VIEW_EXT) != REMIXAPI_VOLUME_SOURCE_FLAME_EXT) {
       return "FLAME with FIRE or SMOKE";
+    }
+    if ((source.flags & REMIXAPI_VOLUME_SOURCE_VIEW_EXT) && !(source.flags & REMIXAPI_VOLUME_SOURCE_FLAME_EXT)) {
+      return "VIEW without FLAME";
     }
     if ((source.flags & REMIXAPI_VOLUME_SOURCE_SPLASH_EXT) && source.flags != REMIXAPI_VOLUME_SOURCE_SPLASH_EXT) {
       return "SPLASH with another flag";
@@ -112,6 +115,11 @@ namespace dxvk::flow {
   }
   FlowFrame FlowFrame::vapourFrame() const {
     return part(*this, vapours, vapoursVisible, false, true);
+  }
+  FlowFrame FlowFrame::handsFrame() const {
+    auto out = part(*this, hands, handsVisible, true, false);
+    out.groups.clear();
+    return out;
   }
 
   std::array<std::array<float, 4>, kFlowEmissionEntries> flowEmissionTable(const FlowEmission& emission) {
@@ -187,11 +195,12 @@ namespace dxvk::flow {
     m_flames.clear();
     m_splashes.clear();
     m_vapours.clear();
+    m_hands.clear();
     m_pushes.clear();
     m_offered.clear();
     m_atWork.clear();
     m_groups.clear();
-    m_sinceSource = m_sinceFlame = m_sinceVapour = 1e30;
+    m_sinceSource = m_sinceFlame = m_sinceVapour = m_sinceHands = 1e30;
     m_frame = 0;
     m_flags = 0;
     m_statistics = {};
@@ -229,6 +238,7 @@ namespace dxvk::flow {
     std::lock_guard lock(m_mutex);
     for (const VolumeSource& source : sources) {
       auto& list = source.flags & REMIXAPI_VOLUME_SOURCE_SPLASH_EXT ? m_splashes
+        : source.flags & REMIXAPI_VOLUME_SOURCE_VIEW_EXT ? m_hands
         : source.flags & REMIXAPI_VOLUME_SOURCE_FLAME_EXT ? m_flames
         : source.flags & REMIXAPI_VOLUME_SOURCE_VAPOUR_EXT ? m_vapours
         : source.flags & (REMIXAPI_VOLUME_SOURCE_PUSH_EXT | REMIXAPI_VOLUME_SOURCE_SHOT_EXT) ? m_pushes
@@ -386,6 +396,7 @@ namespace dxvk::flow {
     m_sinceSource = m_sources.empty() ? m_sinceSource + seconds : 0;
     m_sinceFlame = m_flames.empty() ? m_sinceFlame + seconds : 0;
     m_sinceVapour = m_vapours.empty() ? m_sinceVapour + seconds : 0;
+    m_sinceHands = m_hands.empty() ? m_sinceHands + seconds : 0;
     if (settings.enabled) {
       frame.sources.swap(m_sources);
       frame.groups = m_groups;
@@ -394,11 +405,14 @@ namespace dxvk::flow {
       frame.flamesVisible = m_sinceFlame <= linger;
       frame.vapours.swap(m_vapours);
       frame.vapoursVisible = m_sinceVapour <= linger;
+      frame.hands.swap(m_hands);
+      frame.handsVisible = m_sinceHands <= std::min(linger, 1.0);
       frame.pushes.swap(m_pushes);
     }
     m_sources.clear();
     m_flames.clear();
     m_vapours.clear();
+    m_hands.clear();
     m_pushes.clear();
     frame.splashes.swap(m_splashes);
     m_splashes.clear();

@@ -6,7 +6,7 @@
 #include "rtx/pass/flow/flow_shadow_args.h"
 
 #define FLOW_MAX_BOXES 8
-#define FLOW_SIMULATIONS 3
+#define FLOW_SIMULATIONS 4
 #define FLOW_EMISSION_ENTRIES 16
 
 #define FLOW_BINDING_ARGS 40
@@ -14,13 +14,14 @@
 #define FLOW_BINDING_BRICKS_EXPLOSIONS 42
 #define FLOW_BINDING_BRICKS_FIRES 43
 #define FLOW_BINDING_BRICKS_VAPOUR 44
-#define FLOW_BINDING_SHADOW_OUTPUT 45
+#define FLOW_BINDING_BRICKS_HANDS 45
 #define FLOW_BINDING_SHARED_FLAGS 46
 #define FLOW_BINDING_LINEAR_VIEW_Z 47
 #define FLOW_BINDING_PRIMARY_ATTENUATION 48
 #define FLOW_BINDING_RADIANCE_Y 49
 #define FLOW_BINDING_RADIANCE_CO_CG 50
 #define FLOW_BINDING_COLOR 51
+#define FLOW_BINDING_SHADOW_OUTPUT 52
 
 #define FLOW_SHADOW_SIZE 256
 
@@ -57,7 +58,8 @@ struct FlowMediumArgs {
   float soot;
   // The bricks' temperatures say how dark the smoke is.
   uint marked;
-  uint pad0;
+  // How much brighter its flames are than their depth makes them.
+  float glow;
   uint pad1;
 };
 

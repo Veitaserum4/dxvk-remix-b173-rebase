@@ -54,7 +54,8 @@ namespace dxvk {
         STRUCTURED_BUFFER(FLOW_BINDING_MAPS) \
         STRUCTURED_BUFFER(FLOW_BINDING_BRICKS_EXPLOSIONS) \
         STRUCTURED_BUFFER(FLOW_BINDING_BRICKS_FIRES) \
-        STRUCTURED_BUFFER(FLOW_BINDING_BRICKS_VAPOUR)
+        STRUCTURED_BUFFER(FLOW_BINDING_BRICKS_VAPOUR) \
+        STRUCTURED_BUFFER(FLOW_BINDING_BRICKS_HANDS)
 
     class FlowShadowShader : public ManagedShader {
       SHADER_SOURCE(FlowShadowShader, VK_SHADER_STAGE_COMPUTE_BIT, flow_shadow)
@@ -103,6 +104,7 @@ namespace dxvk {
       Explosions = 0,
       Fires,
       Vapour,
+      Hands,  // of the viewer: finer than the rest, in a space that goes with the camera
       SimulationCount
     };
     static_assert(SimulationCount == FLOW_SIMULATIONS);
@@ -130,9 +132,9 @@ namespace dxvk {
     Detail currentDetail() {
       // A blast in finer cells crosses several of them in a step, which stripes its smoke.
       static constexpr Detail kDetails[] = {
-        { { 0.06f, 0.03f, 0.075f }, { 768, 512, 384 }, 30.0f, 64 },
-        { { 0.04f, 0.02f, 0.05f }, { 1536, 1024, 768 }, 60.0f, 128 },
-        { { 0.04f, 0.016f, 0.04f }, { 2560, 1536, 1024 }, 60.0f, 192 },
+        { { 0.06f, 0.03f, 0.075f, 0.007f }, { 768, 512, 384, 128 }, 30.0f, 64 },
+        { { 0.04f, 0.02f, 0.05f, 0.005f }, { 1536, 1024, 768, 192 }, 60.0f, 128 },
+        { { 0.04f, 0.016f, 0.04f, 0.004f }, { 2560, 1536, 1024, 256 }, 60.0f, 192 },
       };
       const FlowQuality quality = RtxFlowEffects::quality();
       if (quality != FlowQuality::Custom) {
@@ -145,6 +147,8 @@ namespace dxvk {
       detail.blocks[Explosions] = RtxFlowEffects::ExplosionOptions::maxBlocks();
       detail.blocks[Fires] = RtxFlowEffects::FireOptions::maxBlocks();
       detail.blocks[Vapour] = RtxFlowEffects::VapourOptions::maxBlocks();
+      detail.cells[Hands] = detail.cells[Fires] * 0.25f;
+      detail.blocks[Hands] = 192;
       detail.stepsPerSecond = RtxFlowEffects::stepsPerSecond();
       detail.marchSteps = RtxFlowEffects::marchSteps();
       return detail;
@@ -454,6 +458,7 @@ namespace dxvk {
 
     // The cells of fires and steam, in metres. 0: nothing burns, there is no steam.
     float cells[SimulationCount] = {};
+    Vector3 eye = Vector3(0.0f);  // The camera, where the hands' space has its middle.
     // How long the grid of each has been full, in seconds.
     double crowded[SimulationCount] = {};
     double pace = 0.0;  // Seconds a frame, smoothed.
@@ -579,7 +584,7 @@ namespace dxvk {
     std::array<std::vector<FlowBounds>, SimulationCount> regions;
     bool any = false;
     for (size_t kind = 0; kind < regions.size(); ++kind) {
-      if (const auto& volume = volumes[kind]) {
+      if (const auto& volume = volumes[kind]; volume != nullptr && kind != Hands) {
         for (const auto& box : volume->boxes) {
           FlowBounds bounds;
           for (int k = 0; k < 3; ++k) {
@@ -942,6 +947,7 @@ namespace dxvk {
     const uint32_t upAxis = std::fabs(sceneUp.x) > 0.5f ? 0 : std::fabs(sceneUp.y) > 0.5f ? 1 : 2;
     float eye[3];
     copyTo(camera.getPosition(), eye);
+    state.eye = camera.getPosition();
 
     FlowRegistry::TestRequest test;
     if (m_registry.takeTestRequest(test)) {
@@ -982,9 +988,9 @@ namespace dxvk {
     if (waterSteam() && VapourOptions::enable()) {
       state.steamOffWater(frame);
     }
-    const FlowFrame frames[SimulationCount] = { frame.smokeFrame(), frame.flameFrame(), frame.vapourFrame() };
-    const bool enabled[SimulationCount] = { true, FireOptions::enable(), VapourOptions::enable() };
-    const char* const names[SimulationCount] = { "explosions", "fires", "steam" };
+    const FlowFrame frames[SimulationCount] = { frame.smokeFrame(), frame.flameFrame(), frame.vapourFrame(), frame.handsFrame() };
+    const bool enabled[SimulationCount] = { true, FireOptions::enable(), VapourOptions::enable(), FireOptions::enable() };
+    const char* const names[SimulationCount] = { "explosions", "fires", "steam", "flames in the hands" };
 
     std::unique_lock<std::mutex> startsGuard(m_starts->mutex);
     Starts& starts = *m_starts;
@@ -1018,7 +1024,7 @@ namespace dxvk {
       }
       const bool needed = !frames[i].empty();
       if (!starts.starting[i].valid()) {
-        if (!needed && (!ahead || startingNow)) {
+        if (!needed && (!ahead || startingNow || i == Hands)) {
           continue;
         }
         starts.any = true;
@@ -1027,7 +1033,7 @@ namespace dxvk {
       startingNow = true;
       // An explosion or a fire that comes before its simulation is ready waits for it, but not for long. Steam does not.
       constexpr auto kLongestWait = std::chrono::milliseconds(500);
-      const auto until = needed && i != Vapour ? starts.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
+      const auto until = needed && i != Vapour && i != Hands ? starts.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
       if (starts.starting[i].wait_until(until) != std::future_status::ready) {
         continue;
       }
@@ -1060,7 +1066,7 @@ namespace dxvk {
       request.radius = std::max(extent, least / metersPerUnit);
       return request;
     };
-    constexpr float kLeastReach[SimulationCount] = { 1.5f, 0.75f, 1.0f };  // metres
+    constexpr float kLeastReach[SimulationCount] = { 1.5f, 0.75f, 1.0f, 0.1f };  // metres
     for (uint32_t i = 0; i < SimulationCount; ++i) {
       std::vector<SiteRequest> wanted;
       for (const flow::Explosion& e : frames[i].explosions) {
@@ -1148,12 +1154,16 @@ namespace dxvk {
                                          detail.cells[i], detail.blocks[i], state.cells[i]);
           state.cells[i] = flowKeptCells(wanted, state.cells[i], simulation->report().activeBlocks, detail.blocks[i], seconds, state.crowded[i]);
         }
+        if (i == Hands) {
+          state.cells[i] = of.empty() ? 0.0f : detail.cells[i];
+        }
         flowSettings.cellSize = state.cells[i] > 0.0f ? state.cells[i] : detail.cells[i];
         flowSettings.maxBlocks = detail.blocks[i];
         flowSettings.dustWeight = 0.0f;
       }
-      if (i == Fires) {
-        const float large = std::clamp((flowSettings.cellSize / std::max(detail.cells[i], 1e-3f) - 1.0f) * 2.0f, 0.0f, 1.0f);
+      if (i == Fires || i == Hands) {
+        // (Not where the picture says how bright flames are: many small fires need coarse cells too, and went dark in them.)
+        const float large = EmissionOptions::displayLevel() > 0.0f ? 0.0f : std::clamp((flowSettings.cellSize / std::max(detail.cells[i], 1e-3f) - 1.0f) * 2.0f, 0.0f, 1.0f);
         flowSettings.phase = 0.5f;
         flowSettings.stepsPerSecond = rate(of);
         flowSettings.coolingRate = FireOptions::coolingRate();
@@ -1173,6 +1183,18 @@ namespace dxvk {
         flowSettings.flameFlicker = FireOptions::flicker();
         flowSettings.temperatureScale = FireOptions::glow() * (1.0f - 0.17f * large);
         flowSettings.temperatureContrast = FireOptions::contrast() + large;
+        if (i == Hands) {
+          // A flame of a few centimetres is shallow, so it is hotter to look as bright, and it flickers finer.
+          flowSettings.phase = 0.75f;
+          flowSettings.stepsPerSecond = detail.stepsPerSecond;
+          flowSettings.burnRate *= 1.4f;
+          flowSettings.coolingRate *= 1.6f;
+          flowSettings.turbulenceSize = 0.03f;
+          flowSettings.turbulence *= 0.5f;
+          flowSettings.buoyancy *= 0.5f;
+          flowSettings.temperatureScale *= 1.5f;
+          flowSettings.maxBoxes = std::min(base.maxBoxes, 2u);
+        }
       } else if (i == Vapour) {
         // Steam is soft and slow, so fewer steps show only where something stirs it.
         const bool stirred = !pushes[i].empty() ||
@@ -1210,7 +1232,7 @@ namespace dxvk {
         }
       }
       FlowFrame placed = of;
-      moveFrame(placed, renderToSimulation);
+      moveFrame(placed, i == Hands ? -state.eye : renderToSimulation);
       FlowTargetSource source;
       if (sharedMemory() && !of.empty()) {
         if (state.targets[i] == nullptr) {
@@ -1247,6 +1269,7 @@ namespace dxvk {
       flags = REMIXAPI_PHYSICS_FLOW_VOLUMES_EXT | REMIXAPI_PHYSICS_TRACED_VOLUMES_EXT;
       flags |= offered(Fires) ? REMIXAPI_PHYSICS_FLAME_SOURCES_EXT : 0u;
       flags |= offered(Vapour) ? REMIXAPI_PHYSICS_VAPOUR_SOURCES_EXT : 0u;
+      flags |= enabled[Hands] && !state.failed[Hands] && (state.simulations[Hands] != nullptr || !starting[Hands]) ? REMIXAPI_PHYSICS_VIEW_SOURCES_EXT : 0u;
       flags |= push() > 0.0f ? REMIXAPI_PHYSICS_PUSH_SOURCES_EXT : 0u;
     }
     m_registry.setCapabilities(flags, maxExplosions());
@@ -1282,7 +1305,7 @@ namespace dxvk {
     if (lit && lightScale() > 0.0f) {
       const float smallest = currentDetail().cells[Explosions] / metersPerUnit;
       for (const auto& volume : state.volumes) {
-        if (volume == nullptr) {
+        if (volume == nullptr || &volume == &state.volumes[Hands]) {
           continue;
         }
         for (const FlowVolume::Glow& g : volume->glows) {
@@ -1384,15 +1407,17 @@ namespace dxvk {
     const Detail detail = currentDetail();
     const FlowEmission emission = currentEmission();
     const float metersPerUnit = 1.0f / std::max(RtxOptions::getMeterToWorldUnitScale(), 1e-6f);
-    const float large = state.cells[Fires] > 0.0f
+    const float large = state.cells[Fires] > 0.0f && !(EmissionOptions::displayLevel() > 0.0f)
       ? std::clamp((state.cells[Fires] / std::max(detail.cells[Fires], 1e-3f) - 1.0f) * 2.0f, 0.0f, 1.0f)
       : 0.0f;
     for (uint32_t i = 0; i < SimulationCount; ++i) {
       FlowMediumArgs& medium = args.media[i];
       medium.density = i == Vapour ? VapourOptions::density() : ExplosionOptions::smokeDensity();
       medium.albedo = i == Vapour ? VapourOptions::color() : ExplosionOptions::smokeColor();
-      medium.soot = i == Fires ? FireOptions::soot() * large : 0.0f;
+      // Where the picture says how bright flames are, a little of it everywhere: a deep fire would be plain white.
+      medium.soot = i == Fires ? FireOptions::soot() * (EmissionOptions::displayLevel() > 0.0f ? 0.22f : large) : 0.0f;
       medium.marked = i == Vapour;
+      medium.glow = i == Hands ? 5.0f : 1.0f;  // A few centimetres of gas.
     }
     const float radianceScale = PreExposure::get() * HostCalibration::lightScale();
     const auto table = flowEmissionTable(emission);
@@ -1422,14 +1447,15 @@ namespace dxvk {
       if (volume == nullptr) {
         continue;
       }
+      const Vector3 offset = i == Hands ? -ctx.getSceneManager().getCamera().getPosition() : renderToSimulation;
       const uint32_t first = static_cast<uint32_t>(maps.size());
       maps.insert(maps.end(), volume->cells.begin(), volume->cells.end());
       for (size_t b = 0; b < volume->boxes.size() && args.boxCount < FLOW_MAX_BOXES; ++b) {
         const FlowVolumeBox& box = volume->boxes[b];
         const FlowVolume::Glow& glow = volume->glows[b];
         FlowBoxArgs& out = args.boxes[args.boxCount++];
-        const Vector3 minimum = Vector3(box.min[0], box.min[1], box.min[2]) - renderToSimulation;
-        const Vector3 maximum = Vector3(box.max[0], box.max[1], box.max[2]) - renderToSimulation;
+        const Vector3 minimum = Vector3(box.min[0], box.min[1], box.min[2]) - offset;
+        const Vector3 maximum = Vector3(box.max[0], box.max[1], box.max[2]) - offset;
         out.minimum = minimum;
         out.maximum = maximum;
         out.simulation = i;
@@ -1441,7 +1467,7 @@ namespace dxvk {
         out.meanSmoke = box.meanSmoke;
         // The steam has its own glow of zero.
         out.firePower = vec3(glow.power[0] * glowScale, glow.power[1] * glowScale, glow.power[2] * glowScale);
-        out.fireCentre = Vector3(glow.centre[0], glow.centre[1], glow.centre[2]) - renderToSimulation;
+        out.fireCentre = Vector3(glow.centre[0], glow.centre[1], glow.centre[2]) - offset;
         out.fireSpread = glow.radius;
         for (int corner = 0; corner < 8; ++corner) {
           const Vector3 at(corner & 1 ? maximum.x : minimum.x, corner & 2 ? maximum.y : minimum.y, corner & 4 ? maximum.z : minimum.z);

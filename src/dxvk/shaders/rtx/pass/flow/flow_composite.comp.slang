@@ -206,7 +206,7 @@ void flowMarch(vec3 origin, vec3 direction, float farthest, vec4 noise, inout ve
       }
       else
       {
-        emitted = (flowEmission(a.temperature) + flowEmission(b.temperature)) * (0.5f * currentStep * flow.metersPerUnit);
+        emitted = (flowEmission(a.temperature) + flowEmission(b.temperature)) * (0.5f * currentStep * flow.metersPerUnit * medium.glow);
       }
 
       vec3 scattered = vec3(0.0f);

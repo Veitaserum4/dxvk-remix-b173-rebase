@@ -95,3 +95,8 @@ it goes out in steam.
 
 Things that move push the smoke (`FlowMovers`): mesh instances as a few balls along their bounding box, the camera, and what a host
 passes. A skinned mesh moves as its bones do on average.
+
+## Flames on the viewer's hands
+
+`FLAME` sources with `REMIXAPI_VOLUME_SOURCE_VIEW_EXT` burn in a fourth simulation with cells of about 5 mm, in a space that goes with the
+camera, so they stay on the hands while the player walks. It starts when the first such source comes (`REMIXAPI_PHYSICS_VIEW_SOURCES_EXT`).

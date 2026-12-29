@@ -349,7 +349,7 @@ namespace dxvk::flow {
 
     NvFlowGridSimulateLayerParams layer = NvFlowGridSimulateLayerParams_default;
     layer.luid = 1;
-    layer.densityCellSize = std::max(settings.cellSize, .01f) * kUnitsPerMeter;
+    layer.densityCellSize = std::max(settings.cellSize, .002f) * kUnitsPerMeter;
     // (Blocks are counted in cells: what was there would be elsewhere, so it goes.)
     const bool clear = s.idle || s.cellSize != layer.densityCellSize;
     if (clear) {

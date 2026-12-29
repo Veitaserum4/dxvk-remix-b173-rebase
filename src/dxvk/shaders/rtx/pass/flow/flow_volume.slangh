@@ -16,6 +16,8 @@ layout(binding = FLOW_BINDING_BRICKS_FIRES)
 StructuredBuffer<uint> FlowBricksFires;
 layout(binding = FLOW_BINDING_BRICKS_VAPOUR)
 StructuredBuffer<uint> FlowBricksVapour;
+layout(binding = FLOW_BINDING_BRICKS_HANDS)
+StructuredBuffer<uint> FlowBricksHands;
 
 // A map's word for a brick. Larger words say which brick it is.
 static const uint kFlowBrickFar = 0;   // Empty, and so is everything beside it.
@@ -31,7 +33,8 @@ uint flowBrickWord(uint simulation, uint index)
   {
     case 0: return FlowBricksExplosions[index];
     case 1: return FlowBricksFires[index];
-    default: return FlowBricksVapour[index];
+    case 2: return FlowBricksVapour[index];
+    default: return FlowBricksHands[index];
   }
 }
 

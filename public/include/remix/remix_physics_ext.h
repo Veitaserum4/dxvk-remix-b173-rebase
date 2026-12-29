@@ -35,6 +35,8 @@ typedef uint64_t remixapi_ExplosionHandleEXT; // 0: none
 // (rtx.flow.push).
 #define REMIXAPI_PHYSICS_VAPOUR_SOURCES_EXT 0x40u
 #define REMIXAPI_PHYSICS_PUSH_SOURCES_EXT 0x80u
+// VIEW_SOURCES: FLAME sources take REMIXAPI_VOLUME_SOURCE_VIEW_EXT too.
+#define REMIXAPI_PHYSICS_VIEW_SOURCES_EXT 0x100u
 
 #define REMIXAPI_STRUCT_TYPE_PHYSICS_CAPABILITIES_EXT ((remixapi_StructType)0x7fff1051)
 typedef struct remixapi_PhysicsCapabilitiesEXT {
@@ -99,6 +101,10 @@ typedef struct remixapi_ExplosionInfoEXT {
 // its wake's. Passed once. Each alone, without the other flags.
 #define REMIXAPI_VOLUME_SOURCE_PUSH_EXT 0x20u
 #define REMIXAPI_VOLUME_SOURCE_SHOT_EXT 0x40u
+// VIEW: with FLAME, a fire on the viewer's own hands (a spell held ready, a
+// torch), a few centimetres wide. It burns in a fine grid of its own that goes
+// with the camera: pass no velocity.
+#define REMIXAPI_VOLUME_SOURCE_VIEW_EXT 0x80u
 
 #define REMIXAPI_STRUCT_TYPE_VOLUME_SOURCE_EXT ((remixapi_StructType)0x7fff1053)
 typedef struct remixapi_VolumeSourceEXT {

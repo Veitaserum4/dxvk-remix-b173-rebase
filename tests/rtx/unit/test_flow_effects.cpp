@@ -228,6 +228,27 @@ int main() {
     require(shapeless(0).empty() && shapeless(1).empty() && shapeless(1).empty(), "A mesh that changed its shape pushed");
   }
   {
+    // The flames on the viewer's hands are a simulation's of their own.
+    FlowRegistry registry;
+    remixapi_VolumeSourceEXT source = {};
+    source.sType = REMIXAPI_STRUCT_TYPE_VOLUME_SOURCE_EXT;
+    source.radius = 2;
+    source.density = 1;
+    source.flags = REMIXAPI_VOLUME_SOURCE_VIEW_EXT;
+    require(validateVolumeSource(source) != nullptr, "VIEW was taken without FLAME");
+    source.flags |= REMIXAPI_VOLUME_SOURCE_FLAME_EXT;
+    require(validateVolumeSource(source) == nullptr, "A flame on the hands was refused");
+    VolumeSource hand;
+    hand.flags = source.flags;
+    hand.radius = 2;
+    registry.emit({ hand });
+    FlowRegistry::PublishSettings settings;
+    settings.seconds = .1;
+    settings.enabled = true;
+    const auto frame = registry.publish(settings);
+    require(frame.flames.empty() && frame.flameFrame().empty() && frame.handsFrame().sources.size() == 1, "The hands' flames were not apart");
+  }
+  {
     // The registry: an explosion ages, stops and goes; sources are of one frame, and their groups linger.
     FlowRegistry registry;
     remixapi_ExplosionInfoEXT info = {};
