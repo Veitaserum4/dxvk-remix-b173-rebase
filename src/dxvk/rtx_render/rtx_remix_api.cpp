@@ -5798,7 +5798,7 @@ extern "C"
     if (!out || out->sType != REMIXAPI_STRUCT_TYPE_PHYSICS_CAPABILITIES_EXT) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    const remixapi_PhysicsCapabilitiesEXT capabilities = flowRegistry(remixDevice).capabilities();
+    const remixapi_PhysicsCapabilitiesEXT capabilities = remixDevice->GetDXVKDevice()->getCommon()->metaFlowEffects().capabilities();
     out->flags = capabilities.flags;
     out->maxExplosions = capabilities.maxExplosions;
     return REMIXAPI_ERROR_CODE_SUCCESS;

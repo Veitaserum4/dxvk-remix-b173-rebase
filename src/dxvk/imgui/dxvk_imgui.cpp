@@ -5548,7 +5548,7 @@ namespace dxvk {
       ImGui::Unindent();
     }
 
-    if (RemixGui::CollapsingHeader("Fire, Smoke and Steam", collapsingHeaderClosedFlags)) {
+    if (RemixGui::CollapsingHeader("FreeFlow", collapsingHeaderClosedFlags)) {
       ImGui::Indent();
       common->metaFlowEffects().showImguiSettings();
       ImGui::Unindent();

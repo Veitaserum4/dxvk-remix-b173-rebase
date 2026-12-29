@@ -356,18 +356,86 @@ namespace dxvk {
 
   }
 
-  struct RtxFlowEffects::State {
+  // The simulations that are being made ready, each on a thread of its own. That can take minutes, so nothing here waits for
+  // one to end: not switching the effects off (it goes on, and is there when they come back), and not the end of the game.
+  struct RtxFlowEffects::Starts {
 #if REMIX_HAS_FLOW
     struct Started {
       std::unique_ptr<FlowSimulation> simulation;
       std::string error;
     };
 
+    ~Starts() {
+      for (auto& start : starting) {
+        drop(std::move(start));
+      }
+      for (auto& start : dropped) {
+        leave(std::move(start));
+      }
+    }
+
+    void begin(uint32_t i, const uint8_t (&deviceUuid)[VK_UUID_SIZE], const Detail& detail, bool queue) {
+      std::array<uint8_t, VK_UUID_SIZE> uuid;
+      std::copy_n(deviceUuid, VK_UUID_SIZE, uuid.begin());
+      FlowSettings warm;
+      warm.maxBlocks = detail.blocks[i];
+      warm.cellSize = detail.cells[i];
+      computeQueue = queue;
+      startedAt[i] = std::chrono::steady_clock::now();
+      starting[i] = std::async(std::launch::async, [uuid, warm, queue] {
+        uint8_t id[VK_UUID_SIZE];
+        std::copy(uuid.begin(), uuid.end(), id);
+        Started started;
+        started.simulation = FlowSimulation::create(id, queue, started.error);
+        if (started.simulation != nullptr) {
+          started.simulation->warm(warm);
+        }
+        return started;
+      });
+    }
+
+    static bool ready(const std::future<Started>& start) {
+      return start.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    }
+
+    // Frees what is ready of those that nobody wants.
+    void sweep(bool all) {
+      dropped.erase(std::remove_if(dropped.begin(), dropped.end(), ready), dropped.end());
+      for (auto& start : starting) {
+        if (all && start.valid() && ready(start)) {
+          start = {};
+        }
+      }
+    }
+
+    void drop(std::future<Started>&& start) {
+      if (start.valid()) {
+        dropped.push_back(std::move(start));
+      }
+    }
+
+    // The destructor of a future waits, so one that is not ready outlives the device.
+    static void leave(std::future<Started>&& start) {
+      if (!ready(start)) {
+        new std::future<Started>(std::move(start));
+      }
+    }
+
+    // The API's thread begins the first one, the render thread the rest.
+    std::mutex mutex;
+    std::future<Started> starting[SimulationCount];
+    std::chrono::steady_clock::time_point startedAt[SimulationCount];
+    std::vector<std::future<Started>> dropped;
+    bool computeQueue = false;
+    bool any = false;
+#endif
+  };
+
+  struct RtxFlowEffects::State {
+#if REMIX_HAS_FLOW
     // The targets outlive the simulations that write them.
     std::unique_ptr<FlowTargets> targets[SimulationCount];
     std::unique_ptr<FlowSimulation> simulations[SimulationCount];
-    std::future<Started> starting[SimulationCount];
-    std::chrono::steady_clock::time_point startedAt[SimulationCount];
 #endif
     bool failed[SimulationCount] = {};
     bool computeQueue = false;
@@ -433,14 +501,29 @@ namespace dxvk {
   }
 
   RtxFlowEffects::RtxFlowEffects(DxvkDevice* device)
-    : CommonDeviceObject(device) {
+    : CommonDeviceObject(device)
+    , m_starts(std::make_unique<Starts>()) {
   }
 
   RtxFlowEffects::~RtxFlowEffects() = default;
 
   void RtxFlowEffects::onDestroy() {
     m_state.reset();
+    m_starts = std::make_unique<Starts>();
     m_shadowMap.reset();
+  }
+
+  remixapi_PhysicsCapabilitiesEXT RtxFlowEffects::capabilities() {
+#if REMIX_HAS_FLOW
+    if (enable() && warmStart()) {
+      std::lock_guard<std::mutex> guard(m_starts->mutex);
+      if (!m_starts->any) {
+        m_starts->any = true;
+        m_starts->begin(Explosions, m_device->adapter()->devicePropertiesExt().coreDeviceId.deviceUUID, currentDetail(), computeQueue());
+      }
+    }
+#endif
+    return m_registry.capabilities();
   }
 
   void RtxFlowEffects::shiftOrigin(const Vector3d& delta) {
@@ -821,6 +904,10 @@ namespace dxvk {
         m_state.reset();
         m_shadowMap.reset();
       }
+#if REMIX_HAS_FLOW
+      std::lock_guard<std::mutex> guard(m_starts->mutex);
+      m_starts->sweep(true);
+#endif
       return;
     }
 
@@ -895,16 +982,24 @@ namespace dxvk {
     const bool enabled[SimulationCount] = { true, FireOptions::enable(), VapourOptions::enable() };
     const char* const names[SimulationCount] = { "explosions", "fires", "steam" };
 
+    std::unique_lock<std::mutex> startsGuard(m_starts->mutex);
+    Starts& starts = *m_starts;
+    starts.sweep(false);
+    if (starts.computeQueue != computeQueue()) {
+      starts.computeQueue = computeQueue();
+      for (auto& start : starts.starting) {
+        starts.drop(std::move(start));
+      }
+    }
     if (state.computeQueue != computeQueue()) {
       state.computeQueue = computeQueue();
       for (uint32_t i = 0; i < SimulationCount; ++i) {
-        state.starting[i] = {};
         state.simulations[i].reset();
       }
     }
 
     // A simulation takes about a third of a second to start (its device, memory and pipelines). Each starts on a thread of its
-    // own as soon as a host asks for physics effects, one after the other. Its driver calls hold up the frame's otherwise.
+    // own as soon as a host asks for physics effects, the first already in a main menu (capabilities), one after the other. Its driver calls hold up the frame's otherwise.
     // Without the driver's shader cache (a first start, a new driver, a full cache) it takes minutes. The capabilities leave out
     // what is still starting, so the host keeps its own sprites that long.
     const bool ahead = warmStart() && m_registry.asked();
@@ -918,35 +1013,21 @@ namespace dxvk {
         continue;
       }
       const bool needed = !frames[i].empty();
-      if (!state.starting[i].valid()) {
+      if (!starts.starting[i].valid()) {
         if (!needed && (!ahead || startingNow)) {
           continue;
         }
-        std::array<uint8_t, VK_UUID_SIZE> uuid;
-        std::copy_n(m_device->adapter()->devicePropertiesExt().coreDeviceId.deviceUUID, VK_UUID_SIZE, uuid.begin());
-        FlowSettings warm;
-        warm.maxBlocks = detail.blocks[i];
-        warm.cellSize = detail.cells[i];
-        state.startedAt[i] = std::chrono::steady_clock::now();
-        state.starting[i] = std::async(std::launch::async, [uuid, warm, queue = computeQueue()] {
-          uint8_t id[VK_UUID_SIZE];
-          std::copy(uuid.begin(), uuid.end(), id);
-          State::Started started;
-          started.simulation = FlowSimulation::create(id, queue, started.error);
-          if (started.simulation != nullptr) {
-            started.simulation->warm(warm);
-          }
-          return started;
-        });
+        starts.any = true;
+        starts.begin(i, m_device->adapter()->devicePropertiesExt().coreDeviceId.deviceUUID, detail, computeQueue());
       }
       startingNow = true;
       // An explosion or a fire that comes before its simulation is ready waits for it, but not for long. Steam does not.
       constexpr auto kLongestWait = std::chrono::milliseconds(500);
-      const auto until = needed && i != Vapour ? state.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
-      if (state.starting[i].wait_until(until) != std::future_status::ready) {
+      const auto until = needed && i != Vapour ? starts.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
+      if (starts.starting[i].wait_until(until) != std::future_status::ready) {
         continue;
       }
-      State::Started started = state.starting[i].get();
+      Starts::Started started = starts.starting[i].get();
       state.simulations[i] = std::move(started.simulation);
       if (state.simulations[i] == nullptr) {
         state.failed[i] = true;
@@ -955,6 +1036,12 @@ namespace dxvk {
         Logger::info(str::format("[Flow] The simulation of ", names[i], " is ready."));
       }
     }
+
+    bool starting[SimulationCount];
+    for (uint32_t i = 0; i < SimulationCount; ++i) {
+      starting[i] = starts.starting[i].valid();
+    }
+    startsGuard.unlock();
 
     // What each simulation needs of the scene around its effects. The top bit tells groups from explosions.
     const auto groupRequest = [&](const SourceGroup& group, float least) {
@@ -1148,7 +1235,7 @@ namespace dxvk {
 
     uint32_t flags = 0;
     const auto offered = [&](uint32_t i) { 
-      return enabled[i] && !state.failed[i] && (state.simulations[i] != nullptr || (!ahead && !state.starting[i].valid()));
+      return enabled[i] && !state.failed[i] && (state.simulations[i] != nullptr || (!ahead && !starting[i]));
     };
     if (offered(Explosions)) {
       flags = REMIXAPI_PHYSICS_FLOW_VOLUMES_EXT | REMIXAPI_PHYSICS_TRACED_VOLUMES_EXT;
@@ -1624,6 +1711,12 @@ namespace dxvk {
     RemixGui::Checkbox("Enable##flow", &enableObject());
 #if !REMIX_HAS_FLOW
     ImGui::TextWrapped("This build has no NVIDIA Flow (submodules/janex), so nothing is simulated.");
+#endif
+#if REMIX_HAS_FLOW
+    if (enable() && !(m_registry.statistics().flags & REMIXAPI_PHYSICS_FLOW_VOLUMES_EXT)) {
+      ImGui::TextWrapped("Getting ready. After an update or a first start the driver compiles its shaders for a few minutes, and the game "
+                         "shows its own fire and smoke until then. If this stays, see the log.");
+    }
 #endif
     ImGui::BeginDisabled(!enable());
     static RemixGui::ComboWithKey<FlowQuality> qualityCombo {

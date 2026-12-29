@@ -274,6 +274,9 @@ namespace dxvk {
     // What the API and USD mods ask for. Any thread.
     flow::FlowRegistry& registry() { return m_registry; }
 
+    // What a host may ask for now. Begins to make the simulations ready, if the effects are on. Any thread.
+    remixapi_PhysicsCapabilitiesEXT capabilities();
+
     // Once per frame, before the scene data: takes the frame's sources, shows the newest volumes, adds the fires' lights and
     // starts the next simulation steps.
     void update(RtxContext& ctx);
@@ -291,6 +294,7 @@ namespace dxvk {
 
   private:
     struct State;
+    struct Starts;
 
     // The handle of the first light that the fires cast.
     static constexpr uint64_t kLightHandles = 0x464c4f5700000000ull;  // "FLOW"
@@ -301,6 +305,7 @@ namespace dxvk {
 
     flow::FlowRegistry m_registry;
     std::unique_ptr<State> m_state;
+    std::unique_ptr<Starts> m_starts;
     // The simulations keep a space of their own, because a grid cannot move with the render origin: render position + this
     // is a place in it. Their volumes and the collision triangles are in that space.
     Vector3d m_renderToSimulation { 0.0, 0.0, 0.0 };

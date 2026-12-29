@@ -2,7 +2,7 @@
 
 Explosions, fires, smoke and steam simulated as fluids by [NVIDIA Flow](https://github.com/Veitaserum4/JaneX) and drawn as
 volumes in the path traced frame: they light the scene, take its light, shade the sun and flow around walls. The options
-are under `rtx.flow.*`, in the menu's **Fire, Smoke and Steam** section. `rtx.flow.enable` is off by default.
+are under `rtx.flow.*`, in the menu's **FreeFlow** section. `rtx.flow.enable` is off by default.
 
 Something has to ask for an effect. The runtime never derives one from a game's own particles.
 
