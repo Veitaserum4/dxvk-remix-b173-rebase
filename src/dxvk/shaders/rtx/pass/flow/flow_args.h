@@ -7,6 +7,8 @@
 
 #define FLOW_MAX_BOXES 8
 #define FLOW_SIMULATIONS 4
+// The flames on the viewer's hands.
+#define FLOW_SIMULATION_VIEW 3
 #define FLOW_EMISSION_ENTRIES 16
 
 #define FLOW_BINDING_ARGS 40
@@ -69,6 +71,8 @@ struct FlowArgs {
   // Radiance per metre by temperature, 0 to maxTemperature, in this frame's pre-exposed units.
   vec4 emission[FLOW_EMISSION_ENTRIES];
   FlowShadowArgs shadow;
+  // The axes of the viewer's space, which its boxes are in, and each one's offset.
+  vec4 viewAxes[3];
   // The sun's irradiance, in this frame's pre-exposed units.
   vec3 sunIrradiance;
   // The sun is the sky provider's, whose clouds shade it.

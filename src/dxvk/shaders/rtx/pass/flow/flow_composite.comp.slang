@@ -118,7 +118,10 @@ void flowMarch(vec3 origin, vec3 direction, float farthest, vec4 noise, inout ve
   {
     float entry;
     float leave;
-    if (!flowClip(box, origin, direction, farthest, entry, leave))
+    vec3 boxOrigin = origin;
+    vec3 boxDirection = direction;
+    flowIntoBox(box, boxOrigin, boxDirection);
+    if (!flowClip(box, boxOrigin, boxDirection, farthest, entry, leave))
     {
       continue;
     }
@@ -153,12 +156,15 @@ void flowMarch(vec3 origin, vec3 direction, float farthest, vec4 noise, inout ve
     const bool burning = any(firePower > 0.0f);
     float entry;
     float leave;
-    flowClip(box, origin, direction, farthest, entry, leave);
+    vec3 boxOrigin = origin;
+    vec3 boxDirection = direction;
+    flowIntoBox(box, boxOrigin, boxDirection);
+    flowClip(box, boxOrigin, boxDirection, farthest, entry, leave);
 
     // A cell a step, or what a pixel covers where that is more.
     const float stepSize = max(max(cellSize, entry * 0.002f), (leave - entry) / float(mostSteps));
-    const vec3 perUnit = direction / cellSize;
-    const vec3 start = (origin - flow.boxes[box].minimum) / cellSize;
+    const vec3 perUnit = boxDirection / cellSize;
+    const vec3 start = (boxOrigin - flow.boxes[box].minimum) / cellSize;
     float sunVisible = -1.0f;
     vec3 sun = vec3(0.0f);
     vec3 sceneLight = vec3(0.0f);
@@ -245,7 +251,7 @@ void flowMarch(vec3 origin, vec3 direction, float farthest, vec4 noise, inout ve
         {
           // The fire's power from its middle, by the inverse square no nearer than its spread, through the box's mean smoke.
           const float spread = max(flow.boxes[box].fireSpread, cellSize) * flow.metersPerUnit;
-          const float distance = length(position - flow.boxes[box].fireCentre) * flow.metersPerUnit;
+          const float distance = length(boxOrigin + boxDirection * (t - currentStep) - flow.boxes[box].fireCentre) * flow.metersPerUnit;
           const float reach = max(distance, spread);
           scattered += firePower * (exp(-medium.density * flow.boxes[box].meanSmoke * max(distance - spread, 0.0f)) / (fourPi * reach * reach));
         }

@@ -212,6 +212,10 @@ namespace dxvk {
       RTX_OPTION_ARGS("rtx.flow.fire", float, flicker, 0.7f,
         "How unevenly a fire burns. 0: steadily. 1: in puffs.",
         args.minValue = 0.0f, args.maxValue = 1.0f);
+      RTX_OPTION_ARGS("rtx.flow.fire", float, viewLight, 1.0f,
+        "The brightness of the light that flames on the viewer's own hands cast on them. It does not follow "
+        "rtx.flow.lightScale. 0: no light.",
+        args.minValue = 0.0f, args.maxValue = 10.0f);
       RTX_OPTION_ARGS("rtx.flow.fire", float, glow, 1.15f,
         "Multiplies the temperatures the flames glow by, for their color and brightness.",
         args.minValue = 0.0f, args.maxValue = 10.0f);

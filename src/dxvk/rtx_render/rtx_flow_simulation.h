@@ -53,6 +53,8 @@ namespace dxvk::flow {
     float smokeDensity = 3.5f;
     // Vapour sources: the smoke, and the warmth that lifts it, of one of density 1.
     float vapourSmoke = 1.f, vapourHeat = 1.f;
+    // Where heat rises to, a unit vector. All 0: along the frame's up axis.
+    float rise[3] = {};
     bool marked = false; // nothing burns: fuel is how dark the smoke is, told in place of its heat
   };
 
@@ -105,6 +107,9 @@ namespace dxvk::flow {
     // Null with `error` set when Flow's Vulkan device cannot be created on
     // the GPU of that UUID (all zero: the first).
     static std::unique_ptr<FlowSimulation> create(const uint8_t (&deviceUuid)[16], bool computeQueue, std::string& error);
+    // Another one on the GPU device of `host`: the two may only be used in turns, by one thread at a time. The driver takes
+    // few devices with work at once well.
+    static std::unique_ptr<FlowSimulation> beside(const FlowSimulation& host);
     ~FlowSimulation();
     FlowSimulation(const FlowSimulation&) = delete;
     FlowSimulation& operator=(const FlowSimulation&) = delete;
@@ -121,6 +126,8 @@ namespace dxvk::flow {
     // that has been built since.
     std::shared_ptr<const FlowVolume> newest();
     FlowRegistry::SimulationReport report() const { return m_report; }
+    // Whether the driver took its device away, as it does after a hang: it does nothing any more. Between two steps.
+    bool lost() const { return m_lost; }
 
   private:
     struct State;
@@ -128,5 +135,6 @@ namespace dxvk::flow {
     std::unique_ptr<State> m_state;
     std::shared_ptr<const FlowVolume> m_volume;
     FlowRegistry::SimulationReport m_report;
+    bool m_lost = false;
   };
 } // namespace dxvk::flow

@@ -55,6 +55,19 @@ uint flowCellIndex(ivec3 cell)
   return (local.z << 6) | (local.y << 3) | local.x;
 }
 
+// Turns a ray into the space of a box: the viewer's flames are in a space that moves and turns with the viewer.
+void flowIntoBox(uint box, inout vec3 origin, inout vec3 direction)
+{
+  if (flow.boxes[box].simulation == FLOW_SIMULATION_VIEW)
+  {
+    const vec3 from = origin;
+    const vec3 way = direction;
+    origin = vec3(dot(flow.viewAxes[0].xyz, from) + flow.viewAxes[0].w, dot(flow.viewAxes[1].xyz, from) + flow.viewAxes[1].w,
+                  dot(flow.viewAxes[2].xyz, from) + flow.viewAxes[2].w);
+    direction = vec3(dot(flow.viewAxes[0].xyz, way), dot(flow.viewAxes[1].xyz, way), dot(flow.viewAxes[2].xyz, way));
+  }
+}
+
 float flowCellSize(uint box)
 {
   return (flow.boxes[box].maximum.x - flow.boxes[box].minimum.x) / float(flow.boxes[box].size.x * 8u);

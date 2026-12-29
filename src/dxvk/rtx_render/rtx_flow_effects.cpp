@@ -104,10 +104,12 @@ namespace dxvk {
       Explosions = 0,
       Fires,
       Vapour,
-      Hands,  // of the viewer: finer than the rest, in a space that goes with the camera
+      Hands,  // of the viewer: finer than the rest, in a space that moves and turns with the camera
       SimulationCount
     };
-    static_assert(SimulationCount == FLOW_SIMULATIONS);
+    static_assert(SimulationCount == FLOW_SIMULATIONS && Hands == FLOW_SIMULATION_VIEW);
+    constexpr float kHandsGlow = 5.0f;  // How much brighter their flames are than a few centimetres of gas would be.
+    constexpr float kHandsLight = 50.0f;  // And how much more light they cast, to be seen on the hands.
 
     // A group's site is told apart from an explosion's by the top bit.
     constexpr uint64_t kGroupSite = 1ull << 63;
@@ -168,6 +170,15 @@ namespace dxvk {
     // power per steradian.
     float sphereRadiance(float power, float meters) {
       return power / (3.14159265f * std::max(meters * meters, 1e-6f));
+    }
+
+    // What the emission table is multiplied by for the picture, before the pre-exposure.
+    float flowDisplayScale(const std::array<float, 4>& hottest) {
+      const float exposure = PreExposure::trackedExposure();
+      if (RtxFlowEffects::EmissionOptions::displayLevel() > 0.0f && std::isfinite(exposure) && exposure > 0.0f) {
+        return RtxFlowEffects::EmissionOptions::displayLevel() / (exposure * std::max({ hottest[0], hottest[1], hottest[2], 1e-6f }));
+      }
+      return HostCalibration::lightScale();
     }
 
     void copyTo(const Vector3& from, float (&to)[3]) {
@@ -301,6 +312,38 @@ namespace dxvk {
       }
     }
 
+    // The space of the flames on the viewer's hands: it moves and turns with the game's camera, so they stay on the hands. Its
+    // third axis is the picture's up.
+    struct ViewSpace {
+      Vector3 axes[3];
+      Vector3 eye;
+
+      explicit ViewSpace(const RtCamera& camera)
+        : axes { normalize(camera.getRight(false)), normalize(camera.getDirection(false)), normalize(camera.getUp(false)) }
+        , eye(camera.getPosition(false)) {
+      }
+
+      Vector3 turned(const Vector3& way) const {
+        return Vector3(dot(axes[0], way), dot(axes[1], way), dot(axes[2], way));
+      }
+
+      Vector3 into(const Vector3& at) const {
+        return turned(at - eye);
+      }
+
+      Vector3 out(const Vector3& at) const {
+        return eye + axes[0] * at.x + axes[1] * at.y + axes[2] * at.z;
+      }
+
+      void move(FlowFrame& frame) const {
+        for (VolumeSource& s : frame.sources) {
+          copyTo(into(Vector3(s.position[0], s.position[1], s.position[2])), s.position);
+          copyTo(turned(Vector3(s.velocity[0], s.velocity[1], s.velocity[2])), s.velocity);
+        }
+        frame.upAxis = 2;
+      }
+    };
+
     // Records and submits Flow's steps beside the frame. They are on Flow's own Vulkan device, and only the next ones wait
     // for them.
     class StepThread {
@@ -366,6 +409,7 @@ namespace dxvk {
 #if REMIX_HAS_FLOW
     struct Started {
       std::unique_ptr<FlowSimulation> simulation;
+      std::unique_ptr<FlowSimulation> hands;  // With the fires: it runs on their device.
       std::string error;
     };
 
@@ -384,15 +428,22 @@ namespace dxvk {
       FlowSettings warm;
       warm.maxBlocks = detail.blocks[i];
       warm.cellSize = detail.cells[i];
+      FlowSettings hands;
+      hands.maxBlocks = detail.blocks[Hands];
+      hands.cellSize = detail.cells[Hands];
       computeQueue = queue;
       startedAt[i] = std::chrono::steady_clock::now();
-      starting[i] = std::async(std::launch::async, [uuid, warm, queue] {
+      starting[i] = std::async(std::launch::async, [uuid, warm, hands, queue, withHands = i == Fires] {
         uint8_t id[VK_UUID_SIZE];
         std::copy(uuid.begin(), uuid.end(), id);
         Started started;
         started.simulation = FlowSimulation::create(id, queue, started.error);
         if (started.simulation != nullptr) {
           started.simulation->warm(warm);
+          if (withHands) {
+            started.hands = FlowSimulation::beside(*started.simulation);
+            started.hands->warm(hands);
+          }
         }
         return started;
       });
@@ -442,6 +493,7 @@ namespace dxvk {
     std::unique_ptr<FlowSimulation> simulations[SimulationCount];
 #endif
     bool failed[SimulationCount] = {};
+    uint32_t losses[SimulationCount] = {};
     bool computeQueue = false;
 
     SiteSet sites[SimulationCount];
@@ -458,7 +510,8 @@ namespace dxvk {
 
     // The cells of fires and steam, in metres. 0: nothing burns, there is no steam.
     float cells[SimulationCount] = {};
-    Vector3 eye = Vector3(0.0f);  // The camera, where the hands' space has its middle.
+    // Where the flames on the hands are, in the viewer's space: each lights the hand it is on.
+    std::vector<Vector3> handLights;
     // How long the grid of each has been full, in seconds.
     double crowded[SimulationCount] = {};
     double pace = 0.0;  // Seconds a frame, smoothed.
@@ -947,7 +1000,7 @@ namespace dxvk {
     const uint32_t upAxis = std::fabs(sceneUp.x) > 0.5f ? 0 : std::fabs(sceneUp.y) > 0.5f ? 1 : 2;
     float eye[3];
     copyTo(camera.getPosition(), eye);
-    state.eye = camera.getPosition();
+    const ViewSpace viewSpace(camera);
 
     FlowRegistry::TestRequest test;
     if (m_registry.takeTestRequest(test)) {
@@ -1008,8 +1061,27 @@ namespace dxvk {
       }
     }
 
+    // One whose device the driver took away starts anew. One that this happens to again and again stays off, and the host keeps
+    // its own effects.
+    for (uint32_t i = 0; i < SimulationCount; ++i) {
+      if (state.simulations[i] != nullptr && state.simulations[i]->lost()) {
+        constexpr uint32_t kMostLosses = 4;
+        state.failed[i] = ++state.losses[i] >= kMostLosses;
+        Logger::warn(str::format("[Flow] The GPU driver stopped the simulation of ", names[i], ": it ", state.failed[i] ? "stays off." : "starts anew."));
+        if (i == Fires) {
+          state.simulations[Hands].reset();
+          state.volumes[Hands].reset();
+        }
+        state.simulations[i].reset();
+        state.volumes[i].reset();
+        state.cells[i] = 0.0f;
+      }
+    }
+
     // A simulation takes about a third of a second to start (its device, memory and pipelines). Each starts on a thread of its
-    // own as soon as a host asks for physics effects, the first already in a main menu (capabilities), one after the other. Its driver calls hold up the frame's otherwise.
+    // own as soon as a host asks for physics effects, the first already in a main menu (capabilities), one after the other. Its
+    // driver calls hold up the frame's otherwise. The hands' comes with the fires', on their device: with one device more at work
+    // the driver of an RTX 5070 stopped one of them after a minute (Xid 109).
     // Without the driver's shader cache (a first start, a new driver, a full cache) it takes minutes. The capabilities leave out
     // what is still starting, so the host keeps its own sprites that long.
     const bool ahead = warmStart() && m_registry.asked();
@@ -1022,9 +1094,12 @@ namespace dxvk {
       if (state.simulations[i] != nullptr || state.failed[i]) {
         continue;
       }
+      if (i == Hands) {
+        continue;  // It comes with the fires.
+      }
       const bool needed = !frames[i].empty();
       if (!starts.starting[i].valid()) {
-        if (!needed && (!ahead || startingNow || i == Hands)) {
+        if (!needed && (!ahead || startingNow)) {
           continue;
         }
         starts.any = true;
@@ -1033,12 +1108,15 @@ namespace dxvk {
       startingNow = true;
       // An explosion or a fire that comes before its simulation is ready waits for it, but not for long. Steam does not.
       constexpr auto kLongestWait = std::chrono::milliseconds(500);
-      const auto until = needed && i != Vapour && i != Hands ? starts.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
+      const auto until = needed && i != Vapour ? starts.startedAt[i] + kLongestWait : std::chrono::steady_clock::time_point();
       if (starts.starting[i].wait_until(until) != std::future_status::ready) {
         continue;
       }
       Starts::Started started = starts.starting[i].get();
       state.simulations[i] = std::move(started.simulation);
+      if (i == Fires) {
+        state.simulations[Hands] = std::move(started.hands);
+      }
       if (state.simulations[i] == nullptr) {
         state.failed[i] = true;
         Logger::err(str::format("[Flow] The ", names[i], " are off: ", started.error));
@@ -1152,7 +1230,12 @@ namespace dxvk {
           const float wanted = flowCells(flowRoom(of.sources, metersPerUnit, upAxis, fires ? FireOptions::sourceScale() : ExplosionOptions::spriteScale(),
                                                   fires ? 0.35f : 0.4f, fires ? 3.0f : 0.5f),
                                          detail.cells[i], detail.blocks[i], state.cells[i]);
-          state.cells[i] = flowKeptCells(wanted, state.cells[i], simulation->report().activeBlocks, detail.blocks[i], seconds, state.crowded[i]);
+          const float cells = flowKeptCells(wanted, state.cells[i], simulation->report().activeBlocks, detail.blocks[i], seconds, state.crowded[i]);
+          if (cells != state.cells[i] && i != Hands) {
+            Logger::info(str::format("[Flow] The simulation of ", names[i], ": ", of.sources.size(), " sources, cells of ", cells, " m, ",
+                                      simulation->report().activeBlocks, " of ", detail.blocks[i], " blocks."));
+          }
+          state.cells[i] = cells;
         }
         if (i == Hands) {
           state.cells[i] = of.empty() ? 0.0f : detail.cells[i];
@@ -1188,12 +1271,15 @@ namespace dxvk {
           flowSettings.phase = 0.75f;
           flowSettings.stepsPerSecond = detail.stepsPerSecond;
           flowSettings.burnRate *= 1.4f;
-          flowSettings.coolingRate *= 1.6f;
+          flowSettings.coolingRate *= 1.4f;
+          flowSettings.flameFlicker *= 0.3f;  // In puffs it would come off the hand.
           flowSettings.turbulenceSize = 0.03f;
           flowSettings.turbulence *= 0.5f;
           flowSettings.buoyancy *= 0.5f;
           flowSettings.temperatureScale *= 1.5f;
           flowSettings.maxBoxes = std::min(base.maxBoxes, 2u);
+          copyTo(viewSpace.turned(sceneUp), flowSettings.rise);
+          copyTo(viewSpace.turned(Vector3(state.toSun[0], state.toSun[1], state.toSun[2])), flowSettings.toSun);
         }
       } else if (i == Vapour) {
         // Steam is soft and slow, so fewer steps show only where something stirs it.
@@ -1232,7 +1318,11 @@ namespace dxvk {
         }
       }
       FlowFrame placed = of;
-      moveFrame(placed, i == Hands ? -state.eye : renderToSimulation);
+      if (i == Hands) {
+        viewSpace.move(placed);
+      } else {
+        moveFrame(placed, renderToSimulation);
+      }
       FlowTargetSource source;
       if (sharedMemory() && !of.empty()) {
         if (state.targets[i] == nullptr) {
@@ -1269,7 +1359,7 @@ namespace dxvk {
       flags = REMIXAPI_PHYSICS_FLOW_VOLUMES_EXT | REMIXAPI_PHYSICS_TRACED_VOLUMES_EXT;
       flags |= offered(Fires) ? REMIXAPI_PHYSICS_FLAME_SOURCES_EXT : 0u;
       flags |= offered(Vapour) ? REMIXAPI_PHYSICS_VAPOUR_SOURCES_EXT : 0u;
-      flags |= enabled[Hands] && !state.failed[Hands] && (state.simulations[Hands] != nullptr || !starting[Hands]) ? REMIXAPI_PHYSICS_VIEW_SOURCES_EXT : 0u;
+      flags |= enabled[Hands] && state.simulations[Hands] != nullptr ? REMIXAPI_PHYSICS_VIEW_SOURCES_EXT : 0u;
       flags |= push() > 0.0f ? REMIXAPI_PHYSICS_PUSH_SOURCES_EXT : 0u;
     }
     m_registry.setCapabilities(flags, maxExplosions());
@@ -1302,6 +1392,43 @@ namespace dxvk {
                   [](const flow::Explosion& e) { return !(e.flags & REMIXAPI_EXPLOSION_NO_LIGHT_EXT); }) ||
       std::any_of(frame.sources.begin(), frame.sources.end(),
                   [](const VolumeSource& s) { return s.flags & REMIXAPI_VOLUME_SOURCE_FIRE_EXT; });
+    // The flames on the hands light them, whatever lights the game's other fires.
+    const auto& flamesOnHands = state.volumes[Hands];
+    if (flamesOnHands != nullptr && FireOptions::viewLight() > 0.0f) {
+      const ViewSpace viewSpace(ctx.getSceneManager().getCamera());
+      if (!frame.hands.empty()) {
+        state.handLights.clear();
+        // Of the flame, not of its foot, and on the viewer's side of it: from between the fingers it would light only what is
+        // turned away.
+        const Vector3 over = (SceneManager::getSceneUp() * 0.06f - viewSpace.axes[1] * 0.06f) * (1.0f / metersPerUnit);
+        uint64_t last = 0;
+        for (const VolumeSource& s : frame.hands) {
+          if (state.handLights.empty() || s.group != last) {
+            state.handLights.push_back(viewSpace.into(Vector3(s.position[0], s.position[1], s.position[2]) + over));
+          }
+          last = s.group;
+        }
+      }
+      Vector3 power(0.0f);
+      for (const FlowVolume::Glow& g : flamesOnHands->glows) {
+        power += Vector3(g.power[0], g.power[1], g.power[2]);
+      }
+      const auto hottest = flowEmissionTable(currentEmission()).back();
+      const float scale = FireOptions::viewLight() * kHandsLight * flowDisplayScale(hottest) / std::max(HostCalibration::lightScale(), 1e-6f) /
+        static_cast<float>(std::max<size_t>(state.handLights.size(), 1));
+      const float radius = 0.02f / metersPerUnit;
+      if (power.x + power.y + power.z > 0.0f) {
+        for (const Vector3& at : state.handLights) {
+          Glow glow { viewSpace.out(at), radius, Vector3(0.0f) };
+          for (int c = 0; c < 3; ++c) {
+            glow.radiance[c] = sphereRadiance(power[c] * scale, 0.02f);
+          }
+          glows.push_back(glow);
+        }
+      }
+    }
+    const size_t onHands = glows.size();
+
     if (lit && lightScale() > 0.0f) {
       const float smallest = currentDetail().cells[Explosions] / metersPerUnit;
       for (const auto& volume : state.volumes) {
@@ -1357,7 +1484,8 @@ namespace dxvk {
     for (size_t i = 0; i < glows.size(); ++i) {
       // The lights go into visible fog, but not into the radiance cache that lights the smoke otherwise: the smoke has its
       // fire's light already, and the cache would keep it glowing after the fire.
-      const float volumetricScale = RtxGlobalVolumetrics::enable() ? 1.0f : 0.0f;
+      // (Not those on the hands: the fog around the camera would be all aglow.)
+      const float volumetricScale = RtxGlobalVolumetrics::enable() && i >= onHands ? 1.0f : 0.0f;
       const auto handle = reinterpret_cast<remixapi_LightHandle>(kLightHandles + i);
       const std::optional<RtSphereLight> sphere =
         RtSphereLight::tryCreate(glows[i].centre, glows[i].radiance, glows[i].radius, RtLightShaping(), volumetricScale, kLightHandles + i);
@@ -1366,6 +1494,9 @@ namespace dxvk {
       }
       RtLight light(*sphere);
       light.isDynamic = true;
+      if (i < onHands) {
+        light.setFalloff(1e6f, 0.0f);  // It is centimetres from the hand: rtx.hostCalibration.nearLightLimit would leave nothing of it.
+      }
       lightManager.addExternalLight(handle, light);
       lightManager.addExternalLightInstance(handle);
     }
@@ -1417,16 +1548,10 @@ namespace dxvk {
       // Where the picture says how bright flames are, a little of it everywhere: a deep fire would be plain white.
       medium.soot = i == Fires ? FireOptions::soot() * (EmissionOptions::displayLevel() > 0.0f ? 0.22f : large) : 0.0f;
       medium.marked = i == Vapour;
-      medium.glow = i == Hands ? 5.0f : 1.0f;  // A few centimetres of gas.
+      medium.glow = i == Hands ? kHandsGlow : 1.0f;
     }
-    const float radianceScale = PreExposure::get() * HostCalibration::lightScale();
     const auto table = flowEmissionTable(emission);
-    float glowScale = radianceScale;
-    const float exposure = PreExposure::trackedExposure();
-    if (EmissionOptions::displayLevel() > 0.0f && std::isfinite(exposure) && exposure > 0.0f) {
-      const auto& hottest = table.back();
-      glowScale = EmissionOptions::displayLevel() * PreExposure::get() / (exposure * std::max({ hottest[0], hottest[1], hottest[2], 1e-6f }));
-    }
+    const float glowScale = PreExposure::get() * flowDisplayScale(table.back());
     for (uint32_t i = 0; i < FLOW_EMISSION_ENTRIES; ++i) {
       args.emission[i] = vec4(table[i][0] * glowScale, table[i][1] * glowScale, table[i][2] * glowScale, table[i][3]);
     }
@@ -1447,7 +1572,7 @@ namespace dxvk {
       if (volume == nullptr) {
         continue;
       }
-      const Vector3 offset = i == Hands ? -ctx.getSceneManager().getCamera().getPosition() : renderToSimulation;
+      const Vector3 offset = i == Hands ? Vector3(0.0f) : renderToSimulation;
       const uint32_t first = static_cast<uint32_t>(maps.size());
       maps.insert(maps.end(), volume->cells.begin(), volume->cells.end());
       for (size_t b = 0; b < volume->boxes.size() && args.boxCount < FLOW_MAX_BOXES; ++b) {
@@ -1469,7 +1594,7 @@ namespace dxvk {
         out.firePower = vec3(glow.power[0] * glowScale, glow.power[1] * glowScale, glow.power[2] * glowScale);
         out.fireCentre = Vector3(glow.centre[0], glow.centre[1], glow.centre[2]) - offset;
         out.fireSpread = glow.radius;
-        for (int corner = 0; corner < 8; ++corner) {
+        for (int corner = 0; corner < 8 && i != Hands; ++corner) {
           const Vector3 at(corner & 1 ? maximum.x : minimum.x, corner & 2 ? maximum.y : minimum.y, corner & 4 ? maximum.z : minimum.z);
           const Vector3 seen(dot(at, right), dot(at, up), dot(at, toSun));
           for (int k = 0; k < 3; ++k) {
@@ -1503,7 +1628,14 @@ namespace dxvk {
       return;
     }
 
-    if (sunShadow() && brightest > 0.0f) {
+    const ViewSpace viewSpace(ctx.getSceneManager().getCamera());
+    for (int k = 0; k < 3; ++k) {
+      const Vector3& axis = viewSpace.axes[k];
+      args.viewAxes[k] = vec4(axis.x, axis.y, axis.z, -dot(axis, viewSpace.eye));
+    }
+
+    // (No box but the hands' leaves the bounds empty.)
+    if (sunShadow() && brightest > 0.0f && low.x <= high.x) {
       const Vector3 size = high - low;
       const Vector3 origin = right * low.x + up * low.y + toSun * low.z;
       m_shadowArgs.toSun = toSun;

@@ -47,10 +47,26 @@ namespace dxvk::flow {
   } // namespace
 
   struct FlowSimulation::State {
+    // Flow's Vulkan device, of one simulation or of several.
+    struct Gpu {
+      NvFlowDeviceInterface* device = nullptr;
+      NvFlowDeviceManager* manager = nullptr;
+      NvFlowDevice* flowDevice = nullptr;
+      int users = 1;
+      ~Gpu() {
+        if (flowDevice) {
+          device->destroyDevice(manager, flowDevice);
+        }
+        if (manager) {
+          device->destroyDeviceManager(manager);
+        }
+      }
+      // (Counted in flushes, and each of its simulations does one a step.)
+      int keptSteps() const { return kKeptSteps * users; }
+    };
+    std::shared_ptr<Gpu> gpu = std::make_shared<Gpu>();
     NvFlowDeviceInterface* device = nullptr;
     NvFlowGridInterface* grid = nullptr;
-    NvFlowDeviceManager* manager = nullptr;
-    NvFlowDevice* flowDevice = nullptr;
     NvFlowDeviceQueue* queue = nullptr;
     NvFlowContext* context = nullptr;
     NvFlowContextInterface contextInterface{};
@@ -196,12 +212,6 @@ namespace dxvk::flow {
       if (queue) {
         device->waitIdle(queue);
       }
-      if (flowDevice) {
-        device->destroyDevice(manager, flowDevice);
-      }
-      if (manager) {
-        device->destroyDeviceManager(manager);
-      }
     }
   };
 
@@ -216,8 +226,10 @@ namespace dxvk::flow {
       error = "Flow's Vulkan interface is missing";
       return nullptr;
     }
-    state->manager = state->device->createDeviceManager(NV_FLOW_FALSE, nullptr, 0u);
-    if (!state->manager) {
+    State::Gpu& gpu = *state->gpu;
+    gpu.device = state->device;
+    gpu.manager = state->device->createDeviceManager(NV_FLOW_FALSE, nullptr, 0u);
+    if (!gpu.manager) {
       error = "Flow could not load Vulkan";
       return nullptr;
     }
@@ -225,7 +237,7 @@ namespace dxvk::flow {
     const bool any = std::all_of(std::begin(deviceUuid), std::end(deviceUuid), [](uint8_t b) { return b == 0; });
     NvFlowPhysicalDeviceDesc physical{};
     uint32_t chosen = UINT32_MAX;
-    for (NvFlowUint i = 0; state->device->enumerateDevices(state->manager, i, &physical); ++i) {
+    for (NvFlowUint i = 0; state->device->enumerateDevices(gpu.manager, i, &physical); ++i) {
       if (any || std::memcmp(physical.deviceUUID, deviceUuid, 16) == 0) {
         chosen = i;
         break;
@@ -240,14 +252,30 @@ namespace dxvk::flow {
     desc.enableExternalUsage = NV_FLOW_TRUE; // (FlowTarget)
     desc.logPrint = flowLog;
     desc.computeQueue = computeQueue;
-    state->flowDevice = state->device->createDevice(state->manager, &desc);
-    if (!state->flowDevice) {
+    gpu.flowDevice = state->device->createDevice(gpu.manager, &desc);
+    if (!gpu.flowDevice) {
       error = "Flow could not create its Vulkan device";
       return nullptr;
     }
-    state->queue = state->device->getDeviceQueue(state->flowDevice);
+    state->queue = state->device->getDeviceQueue(gpu.flowDevice);
     NvFlowContextInterface_duplicate(&state->contextInterface, state->device->getContextInterface(state->queue));
     state->context = state->device->getContext(state->queue);
+    return std::unique_ptr<FlowSimulation>(new FlowSimulation(std::move(state)));
+  }
+
+  std::unique_ptr<FlowSimulation> FlowSimulation::beside(const FlowSimulation& host) {
+    const State& from = *host.m_state;
+    auto state = std::make_unique<State>();
+    state->gpu = from.gpu;
+    ++state->gpu->users;
+    state->device = from.device;
+    state->grid = from.grid;
+    state->queue = from.queue;
+    state->context = from.context;
+    state->contextInterface = from.contextInterface;
+    if (from.flowGrid) {
+      from.grid->setResourceMinLifetime(from.context, from.flowGrid, from.gpu->keptSteps());
+    }
     return std::unique_ptr<FlowSimulation>(new FlowSimulation(std::move(state)));
   }
 
@@ -336,8 +364,8 @@ namespace dxvk::flow {
       if (!s.flowGrid) {
         s.flowGrid = s.grid->createGrid(&s.contextInterface, s.context, NvFlowGetOpList(), NvFlowGetExtOpList(), &gridDesc);
         // (Two pools: the grid's own and the device's.)
-        s.grid->setResourceMinLifetime(s.context, s.flowGrid, kKeptSteps);
-        s.device->setResourceMinLifetime(s.context, kKeptSteps);
+        s.grid->setResourceMinLifetime(s.context, s.flowGrid, s.gpu->keptSteps());
+        s.device->setResourceMinLifetime(s.context, s.gpu->keptSteps());
       } else {
         s.grid->resetGrid(s.context, s.flowGrid, &gridDesc);
       }
@@ -390,7 +418,9 @@ namespace dxvk::flow {
     // The blast's push dies down (the ground ring slows as it spreads).
     advection.velocity.damping = .25f;
     // Buoyancy pushes against gravity: along the scene's up axis.
-    advection.gravity = {-up[0] * 100.f, -up[1] * 100.f, -up[2] * 100.f};
+    const bool tilted = settings.rise[0] != 0 || settings.rise[1] != 0 || settings.rise[2] != 0;
+    const float* const rise = tilted ? settings.rise : up;
+    advection.gravity = {-rise[0] * 100.f, -rise[1] * 100.f, -rise[2] * 100.f};
     // Smooth interpolation, and vorticity that favours no axis: what the
     // grid would print into the flow as stripes and flat faces.
     advection.cubicDensity = advection.cubicVelocity = NV_FLOW_TRUE;
@@ -409,7 +439,7 @@ namespace dxvk::flow {
     exported.smokeThreshold = .003f;
     exported.smokeExtinction = settings.smokeDensity / kUnitsPerMeter;
     exported.toSun = {settings.toSun[0], settings.toSun[1], settings.toSun[2]};
-    exported.up = {up[0], up[1], up[2]};
+    exported.up = {rise[0], rise[1], rise[2]};
     exported.fuelDarkening = settings.marked ? -1.f : std::max(settings.fuelDarkening, 0.f);
     if (settings.marked) {
       advection.burnPerTemp = 0;
@@ -806,7 +836,7 @@ namespace dxvk::flow {
       }
     }
     NvFlowUint64 flushed = 0;
-    s.device->flush(s.queue, &flushed, nullptr, nullptr);
+    m_lost |= s.device->flush(s.queue, &flushed, nullptr, nullptr) != 0;
     s.flushed = flushed;
     if (s.catchUp > 0 && (s.catchUp -= steps) <= 0) {
       s.shownFrom = flushed;

@@ -98,5 +98,9 @@ passes. A skinned mesh moves as its bones do on average.
 
 ## Flames on the viewer's hands
 
-`FLAME` sources with `REMIXAPI_VOLUME_SOURCE_VIEW_EXT` burn in a fourth simulation with cells of about 5 mm, in a space that goes with the
-camera, so they stay on the hands while the player walks. It starts when the first such source comes (`REMIXAPI_PHYSICS_VIEW_SOURCES_EXT`).
+`FLAME` sources with `REMIXAPI_VOLUME_SOURCE_VIEW_EXT` burn in a fourth simulation with cells of about 5 mm, in a space that moves and
+turns with the camera, so they stay on the hands while the player walks and looks around. Its boxes are in that space too (`viewAxes`). Each
+flame lights the hands and what is near (`rtx.flow.fire.viewLight`). It starts with the fires'
+simulation and shares its GPU device (`FlowSimulation::beside`); `REMIXAPI_PHYSICS_VIEW_SOURCES_EXT` says that it is there.
+
+A simulation whose device the driver took away after a hang starts anew, and stays off after the fourth time.

@@ -22,6 +22,11 @@ void main(uint2 pixel : SV_DispatchThreadID)
   float end = 0.0f;
   for (uint box = 0; box < flow.boxCount; ++box)
   {
+    // What little smoke the flames on the hands make casts none.
+    if (flow.boxes[box].simulation == FLOW_SIMULATION_VIEW)
+    {
+      continue;
+    }
     float entry;
     float leave;
     if (!flowClip(box, origin, direction, 1e30f, entry, leave))
